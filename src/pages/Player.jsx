@@ -234,22 +234,15 @@ const Player = () => {
 
   return (
     <div className="player-page page-enter">
-      {/* Redesigned 2-Row Compact Player Header */}
-      {/* Redesigned 2-Row Compact Player Header */}
+      {/* 2-Row Player Header: Row 1 Title & Server, Row 2 Badges */}
       <div className="player-header glass-panel">
-        {/* ROW 1: Controls (Back Icon on Left, Server Dropdown on Right) */}
-        <div className="player-controls-row">
-          {/* Back Icon Button */}
-          <button 
-            className="player-back-icon-btn" 
-            onClick={handleBack}
-            aria-label="Go back"
-            title="Go back"
-          >
-            <ChevronLeft size={22} />
-          </button>
+        {/* ROW 1: Title on Left, Server Dropdown on Right */}
+        <div className="player-header-top">
+          <h1 className="player-title" title={details.title || details.name}>
+            {details.title || details.name}
+          </h1>
 
-          {/* Server Dropdown Selector on Top Right */}
+          {/* Server Dropdown Selector on Right */}
           <div className="server-dropdown-wrapper" ref={dropdownRef}>
             <button 
               className={`server-dropdown-trigger ${serverDropdownOpen ? 'active' : ''}`}
@@ -389,56 +382,49 @@ const Player = () => {
           </div>
         </div>
 
-        {/* ROW 2: Title & Metadata Badges */}
-        <div className="player-title-info">
-          <h1 className="player-title" title={details.title || details.name}>
-            {details.title || details.name}
-          </h1>
-          
-          {/* Metadata Badges */}
-          <div className="player-meta-badges">
-            {type === 'tv' ? (
-              <>
-                <span className="player-badge tv-ep-badge">S{season} : E{episode}</span>
-                {currentEp?.name && (
-                  <span className="player-ep-title" title={currentEp.name}>
-                    {currentEp.name}
-                  </span>
-                )}
-                {ratingStr && (
+        {/* ROW 2: Metadata Badges */}
+        <div className="player-meta-badges">
+          {type === 'tv' ? (
+            <>
+              <span className="player-badge tv-ep-badge">S{season} : E{episode}</span>
+              {currentEp?.name && (
+                <span className="player-ep-title" title={currentEp.name}>
+                  {currentEp.name}
+                </span>
+              )}
+              {ratingStr && (
+                <span className="player-rating-badge">
+                  <Star size={11} fill="#eab308" color="#eab308" />
+                  {ratingStr}
+                </span>
+              )}
+            </>
+          ) : (
+            <>
+              {releaseYear && <span className="player-meta-item">{releaseYear}</span>}
+              {runtimeStr && (
+                <>
+                  <span className="meta-sep">•</span>
+                  <span className="player-meta-item">{runtimeStr}</span>
+                </>
+              )}
+              {ratingStr && (
+                <>
+                  <span className="meta-sep">•</span>
                   <span className="player-rating-badge">
                     <Star size={11} fill="#eab308" color="#eab308" />
                     {ratingStr}
                   </span>
-                )}
-              </>
-            ) : (
-              <>
-                {releaseYear && <span className="player-meta-item">{releaseYear}</span>}
-                {runtimeStr && (
-                  <>
-                    <span className="meta-sep">•</span>
-                    <span className="player-meta-item">{runtimeStr}</span>
-                  </>
-                )}
-                {ratingStr && (
-                  <>
-                    <span className="meta-sep">•</span>
-                    <span className="player-rating-badge">
-                      <Star size={11} fill="#eab308" color="#eab308" />
-                      {ratingStr}
-                    </span>
-                  </>
-                )}
-                {genresStr && (
-                  <>
-                    <span className="meta-sep">•</span>
-                    <span className="player-meta-genre">{genresStr}</span>
-                  </>
-                )}
-              </>
-            )}
-          </div>
+                </>
+              )}
+              {genresStr && (
+                <>
+                  <span className="meta-sep">•</span>
+                  <span className="player-meta-genre">{genresStr}</span>
+                </>
+              )}
+            </>
+          )}
         </div>
       </div>
 
