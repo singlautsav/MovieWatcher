@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom';
 import { useUser } from '../context/UserContext';
 import { Plus, Check, X } from 'lucide-react';
 
-const MovieCard = ({ item, type, isLargeRow, onRemove }) => {
+const MovieCard = ({ item, type, isLargeRow, onRemove, showProgress }) => {
   const { toggleWatchlist, isInWatchlist } = useUser();
   const mediaType = item.media_type || type || 'movie';
   const saved = isInWatchlist(item.id);
@@ -14,11 +14,13 @@ const MovieCard = ({ item, type, isLargeRow, onRemove }) => {
 
   const handleToggle = (e) => {
     e.preventDefault();
+    e.stopPropagation();
     toggleWatchlist(item);
   };
 
   const handleRemove = (e) => {
     e.preventDefault();
+    e.stopPropagation();
     onRemove();
   };
 
@@ -32,45 +34,55 @@ const MovieCard = ({ item, type, isLargeRow, onRemove }) => {
             onClick={handleRemove}
             style={{
               position: 'absolute',
-              top: '8px',
-              right: '8px',
-              background: 'rgba(0,0,0,0.6)',
+              top: '6px',
+              right: '6px',
+              background: 'rgba(0,0,0,0.7)',
               border: 'none',
               borderRadius: '50%',
-              padding: '4px',
+              width: '28px',
+              height: '28px',
               cursor: 'pointer',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              zIndex: 10
+              zIndex: 10,
+              backdropFilter: 'blur(4px)'
             }}
           >
-            <X size={16} color="white" />
+            <X size={14} color="white" />
           </button>
         )}
 
         {item.season && item.episode && (
           <div style={{
             position: 'absolute',
-            bottom: '8px',
-            right: '8px',
-            background: 'rgba(0,0,0,0.8)',
+            bottom: '6px',
+            right: '6px',
+            background: 'rgba(0,0,0,0.85)',
             padding: '2px 6px',
             borderRadius: '4px',
-            fontSize: '0.75rem',
+            fontSize: '0.65rem',
             fontWeight: 'bold',
-            border: '1px solid rgba(255,255,255,0.2)'
+            border: '1px solid rgba(255,255,255,0.15)',
+            backdropFilter: 'blur(4px)'
           }}>
             S{item.season} E{item.episode}
+          </div>
+        )}
+
+        {/* Continue Watching Progress Bar */}
+        {showProgress && (
+          <div className="continue-progress">
+            <div className="continue-progress-fill" style={{ width: '35%' }} />
           </div>
         )}
       </div>
       <div className="row-card-info">
         <h4>{item.title || item.name}</h4>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '0.5rem' }}>
-          <span className="rating">⭐ {item.vote_average?.toFixed(1) || 'NR'}</span>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '0.3rem' }}>
+          <span className="rating" style={{ fontSize: '0.8rem' }}>⭐ {item.vote_average?.toFixed(1) || 'NR'}</span>
           <button className="watchlist-btn" onClick={handleToggle}>
-            {saved ? <Check size={18} color="white" /> : <Plus size={18} color="white" />}
+            {saved ? <Check size={16} color="white" /> : <Plus size={16} color="white" />}
           </button>
         </div>
       </div>

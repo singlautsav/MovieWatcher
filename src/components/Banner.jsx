@@ -4,19 +4,27 @@ import { Play, Info } from 'lucide-react';
 
 const Banner = ({ fetchFunction, type }) => {
   const [movie, setMovie] = useState(null);
+  const [loading, setLoading] = useState(true);
   const navigate = useNavigate();
 
   useEffect(() => {
+    setLoading(true);
     fetchFunction().then(data => {
       if (data?.results) {
-        // Pick a random movie from the results
         const randomItem = data.results[Math.floor(Math.random() * data.results.length)];
         setMovie(randomItem);
       }
-    });
+      setLoading(false);
+    }).catch(() => setLoading(false));
   }, [fetchFunction]);
 
-  if (!movie) return <header className="banner" style={{ background: '#111' }}></header>;
+  if (loading || !movie) {
+    return (
+      <header className="banner" style={{ background: '#111' }}>
+        <div className="skeleton skeleton-banner" />
+      </header>
+    );
+  }
 
   const truncate = (str, n) => {
     return str?.length > n ? str.substr(0, n - 1) + "..." : str;
@@ -42,9 +50,9 @@ const Banner = ({ fetchFunction, type }) => {
           </button>
         </div>
         
-        <h1 className="banner-description">
-          {truncate(movie.overview, 150)}
-        </h1>
+        <p className="banner-description">
+          {truncate(movie.overview, 120)}
+        </p>
       </div>
       <div className="banner-fadeBottom" />
     </header>

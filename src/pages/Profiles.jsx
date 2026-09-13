@@ -20,7 +20,7 @@ const Profiles = () => {
   };
 
   return (
-    <div className="profiles-page">
+    <div className="profiles-page page-enter">
       <div className="profiles-container">
         <h1>Who's watching?</h1>
         
@@ -32,11 +32,11 @@ const Profiles = () => {
                 style={{ backgroundColor: p.color }}
                 onClick={() => setActiveProfileId(p.id)}
               >
-                <User size={60} color="white" />
+                <User size={48} color="white" />
               </div>
               <h3>{p.name}</h3>
               <button className="delete-profile" onClick={() => deleteProfile(p.id)}>
-                <Trash2 size={16} />
+                <Trash2 size={14} />
               </button>
             </div>
           ))}
@@ -44,7 +44,7 @@ const Profiles = () => {
           {data.profiles.length < 5 && !isCreating && (
             <div className="profile-card">
               <div className="profile-avatar add-profile" onClick={() => setIsCreating(true)}>
-                <Plus size={60} color="white" />
+                <Plus size={48} color="white" />
               </div>
               <h3>Add Profile</h3>
             </div>

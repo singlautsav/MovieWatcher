@@ -47,7 +47,7 @@ const Home = () => {
   }, [activeProfile]);
 
   return (
-    <div className="home-dashboard">
+    <div className="home-dashboard page-enter">
       {/* Banner */}
       {mode === 'movie' && <Banner fetchFunction={() => getTrending('movie', 'day')} type="movie" />}
       {mode === 'tv' && <Banner fetchFunction={() => getTrending('tv', 'day')} type="tv" />}
@@ -57,7 +57,7 @@ const Home = () => {
         
         {/* User Specific Rows (Only on 'all' hub) */}
         {mode === 'all' && historyList.length > 0 && (
-          <Row title="Continue Watching" dataList={historyList} onRemove={(item) => removeFromHistory(item.id)} />
+          <Row title="Continue Watching" dataList={historyList} onRemove={(item) => removeFromHistory(item.id)} showProgress />
         )}
         {mode === 'all' && activeProfile?.watchlist?.length > 0 && (
           <Row title="My List" dataList={activeProfile.watchlist} onRemove={(item) => toggleWatchlist(item)} />

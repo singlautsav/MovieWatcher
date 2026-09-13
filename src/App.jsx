@@ -31,9 +31,9 @@ const AppContent = () => {
       </Routes>
       <footer style={{ 
         textAlign: 'center', 
-        padding: '2rem', 
+        padding: '2rem 1rem',
         color: 'var(--text-muted)',
-        fontSize: '0.9rem',
+        fontSize: '0.85rem',
         letterSpacing: '1px'
       }}>
         Made with ❤️ for S

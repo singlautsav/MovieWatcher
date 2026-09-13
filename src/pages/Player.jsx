@@ -1,15 +1,26 @@
 import { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { getDetails, getSeasonDetails } from '../services/tmdb';
-import { ChevronLeft, Plus, Check, CheckCircle2 } from 'lucide-react';
+import { ChevronLeft, Plus, Check, CheckCircle2, Play, SkipForward } from 'lucide-react';
 import { useUser } from '../context/UserContext';
 import MovieCard from '../components/MovieCard';
 
 import { STREAM_PROVIDERS } from '../services/providers';
 
+const useIsMobile = () => {
+  const [isMobile, setIsMobile] = useState(window.innerWidth <= 600);
+  useEffect(() => {
+    const handler = () => setIsMobile(window.innerWidth <= 600);
+    window.addEventListener('resize', handler);
+    return () => window.removeEventListener('resize', handler);
+  }, []);
+  return isMobile;
+};
+
 const Player = () => {
   const { type, id } = useParams();
   const navigate = useNavigate();
+  const isMobile = useIsMobile();
   const [details, setDetails] = useState(null);
   
   const [providerIndex, setProviderIndex] = useState(0);
@@ -126,7 +137,14 @@ const Player = () => {
     }
   }, [details, type, season, episode, probing]);
 
-  if (!details || probing) return <div className="loading-text">Auto-Probing Streaming Servers...</div>;
+  if (!details || probing) {
+    return (
+      <div className="player-page page-enter" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: '60vh' }}>
+        <div className="loading-spinner" />
+        <p style={{ color: 'var(--text-muted)', marginTop: '1rem', fontSize: '0.95rem' }}>Auto-Probing Streaming Servers...</p>
+      </div>
+    );
+  }
 
   const imdbId = details.imdb_id || details.external_ids?.imdb_id;
   const currentProvider = workingProviders[providerIndex] || workingProviders[0];
@@ -146,42 +164,75 @@ const Player = () => {
     }
   };
 
+  // Calculate next episode for floating button
+  let nextEp = null;
+  if (type === 'tv' && seasonData?.episodes && progress) {
+    const currentEpIndex = seasonData.episodes.findIndex(e => e.episode_number === episode);
+    if (currentEpIndex !== -1 && currentEpIndex < seasonData.episodes.length - 1) {
+      nextEp = seasonData.episodes[currentEpIndex + 1];
+    }
+  }
+
+  const handleServerSelect = (idx) => {
+    setProviderIndex(idx);
+    if (workingProviders[idx]) {
+      try {
+        localStorage.setItem('preferredServer', workingProviders[idx].name);
+      } catch(err) {}
+    }
+  };
+
   return (
-    <div className="player-page">
+    <div className="player-page page-enter">
       <div className="player-header">
         <div className="player-title-section">
-          <button className="btn back-btn" onClick={() => navigate(-1)}><ChevronLeft size={20} /> Back</button>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
+          <button className="btn back-btn" onClick={() => navigate(-1)}><ChevronLeft size={18} /> Back</button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
             <h1>{details.title || details.name}</h1>
-            <button className="btn" style={{ padding: '0.4rem 1rem', background: isSaved ? 'var(--primary)' : 'rgba(255,255,255,0.1)' }} onClick={() => toggleWatchlist({ ...details, media_type: type })}>
-              {isSaved ? <><Check size={16}/> In My List</> : <><Plus size={16}/> Add to List</>}
+            <button 
+              className="btn" 
+              style={{ 
+                padding: '0.35rem 0.8rem', 
+                fontSize: '0.85rem',
+                background: isSaved ? 'var(--primary)' : 'rgba(255,255,255,0.1)' 
+              }} 
+              onClick={() => toggleWatchlist({ ...details, media_type: type })}
+            >
+              {isSaved ? <><Check size={14}/> In My List</> : <><Plus size={14}/> Add to List</>}
             </button>
           </div>
-          {type === 'tv' && <h3 style={{ color: 'var(--text-muted)' }}>Season {season} Episode {episode}</h3>}
+          {type === 'tv' && <h3>Season {season} Episode {episode}</h3>}
         </div>
         
-        <div className="server-selector" style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
+        {/* Server selector — pills on mobile, dropdown on desktop */}
+        <div className="server-selector">
           <span>Server:</span>
-          <select 
-            className="custom-select" 
-            value={providerIndex} 
-            onChange={(e) => {
-              const idx = Number(e.target.value);
-              setProviderIndex(idx);
-              if (workingProviders[idx]) {
-                try {
-                  localStorage.setItem('preferredServer', workingProviders[idx].name);
-                } catch(err) {}
-              }
-            }}
-            style={{ minWidth: '200px' }}
-          >
-            {workingProviders.map((p, idx) => (
-              <option key={p.name} value={idx}>
-                {p.name}
-              </option>
-            ))}
-          </select>
+          {isMobile ? (
+            <div className="server-pills">
+              {workingProviders.map((p, idx) => (
+                <button
+                  key={p.name}
+                  className={`server-pill ${idx === providerIndex ? 'active' : ''}`}
+                  onClick={() => handleServerSelect(idx)}
+                >
+                  {p.name}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <select 
+              className="custom-select" 
+              value={providerIndex} 
+              onChange={(e) => handleServerSelect(Number(e.target.value))}
+              style={{ minWidth: '200px' }}
+            >
+              {workingProviders.map((p, idx) => (
+                <option key={p.name} value={idx}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          )}
         </div>
       </div>
 
@@ -201,35 +252,31 @@ const Player = () => {
       </div>
       
 
-
       {type === 'tv' && (
         <div className="tv-controls glass-panel">
+          {/* Up Next Banner */}
           {(() => {
-            // Calculate next episode logic
             if (!seasonData?.episodes || !progress) return null;
-            let nextEp = null;
+            let upNextEp = null;
             let currentEpIndex = seasonData.episodes.findIndex(e => e.episode_number === progress.episode);
             
             if (progress.season === season && currentEpIndex !== -1 && currentEpIndex < seasonData.episodes.length - 1) {
-              nextEp = seasonData.episodes[currentEpIndex + 1];
-            } else if (progress.season === season && currentEpIndex === seasonData.episodes.length - 1) {
-              // Usually implies next season, but we only have current season data loaded.
-              // So we might not show it or just show a text "Next Season".
+              upNextEp = seasonData.episodes[currentEpIndex + 1];
             }
 
-            if (!nextEp) return null;
+            if (!upNextEp) return null;
 
             return (
               <div className="up-next-banner">
                 <div className="up-next-info">
                   <h4>Up Next</h4>
-                  <h3>{nextEp.episode_number}. {nextEp.name || `Episode ${nextEp.episode_number}`}</h3>
-                  <p>{nextEp.overview ? (nextEp.overview.length > 150 ? nextEp.overview.substring(0, 150) + '...' : nextEp.overview) : 'No description available.'}</p>
+                  <h3>{upNextEp.episode_number}. {upNextEp.name || `Episode ${upNextEp.episode_number}`}</h3>
+                  <p>{upNextEp.overview ? (upNextEp.overview.length > 150 ? upNextEp.overview.substring(0, 150) + '...' : upNextEp.overview) : 'No description available.'}</p>
                 </div>
                 <div className="up-next-action">
-                  <button className="btn" onClick={() => setEpisode(nextEp.episode_number)}>
-                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{marginRight: '8px'}}><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
-                    Play Episode {nextEp.episode_number}
+                  <button className="btn" onClick={() => setEpisode(upNextEp.episode_number)}>
+                    <Play size={16} fill="currentColor" />
+                    Play E{upNextEp.episode_number}
                   </button>
                 </div>
               </div>
@@ -253,43 +300,79 @@ const Player = () => {
             ))}
           </div>
 
-          <div className="episodes-grid">
-            {seasonData?.episodes?.map(ep => {
-              const isWatched = progress?.season > season || (progress?.season === season && progress?.episode >= ep.episode_number);
-              return (
-                <div
-                  key={ep.episode_number}
-                  className={`episode-card ${ep.episode_number === episode ? 'active' : ''}`}
-                  onClick={() => setEpisode(ep.episode_number)}
-                >
-                  <div className="episode-thumbnail">
-                    {ep.still_path ? (
-                      <img src={`https://image.tmdb.org/t/p/w500${ep.still_path}`} alt={ep.name} loading="lazy" />
-                    ) : (
-                      <div style={{width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#1a1a1a', color: '#555'}}>
-                        No Image
-                      </div>
-                    )}
-                    <div className="episode-number-badge">S{season} E{ep.episode_number}</div>
-                    {isWatched && (
-                      <div className="episode-watched-badge">
-                        <CheckCircle2 size={12} /> Watched
-                      </div>
-                    )}
+          {/* Episodes — compact on mobile, cards on desktop */}
+          {isMobile ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+              {seasonData?.episodes?.map(ep => {
+                const isWatched = progress?.season > season || (progress?.season === season && progress?.episode >= ep.episode_number);
+                return (
+                  <div
+                    key={ep.episode_number}
+                    className={`episode-card-compact ${ep.episode_number === episode ? 'active' : ''}`}
+                    onClick={() => setEpisode(ep.episode_number)}
+                  >
+                    <div className="episode-compact-thumb">
+                      {ep.still_path ? (
+                        <img src={`https://image.tmdb.org/t/p/w300${ep.still_path}`} alt={ep.name} loading="lazy" />
+                      ) : (
+                        <div style={{width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#555', fontSize: '0.7rem'}}>
+                          No Image
+                        </div>
+                      )}
+                      {isWatched && (
+                        <div style={{ position: 'absolute', top: '4px', right: '4px' }}>
+                          <CheckCircle2 size={14} color="#10b981" />
+                        </div>
+                      )}
+                    </div>
+                    <div className="episode-compact-info">
+                      <div className="episode-compact-badge">S{season} E{ep.episode_number}</div>
+                      <h4>{ep.name || `Episode ${ep.episode_number}`}</h4>
+                      {ep.overview && <p>{ep.overview}</p>}
+                    </div>
                   </div>
-                  <div className="episode-info">
-                    <h4 className="episode-title">{ep.episode_number}. {ep.name || `Episode ${ep.episode_number}`}</h4>
-                    {ep.overview && <p className="episode-overview">{ep.overview}</p>}
+                );
+              })}
+            </div>
+          ) : (
+            <div className="episodes-grid">
+              {seasonData?.episodes?.map(ep => {
+                const isWatched = progress?.season > season || (progress?.season === season && progress?.episode >= ep.episode_number);
+                return (
+                  <div
+                    key={ep.episode_number}
+                    className={`episode-card ${ep.episode_number === episode ? 'active' : ''}`}
+                    onClick={() => setEpisode(ep.episode_number)}
+                  >
+                    <div className="episode-thumbnail">
+                      {ep.still_path ? (
+                        <img src={`https://image.tmdb.org/t/p/w500${ep.still_path}`} alt={ep.name} loading="lazy" />
+                      ) : (
+                        <div style={{width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#1a1a1a', color: '#555'}}>
+                          No Image
+                        </div>
+                      )}
+                      <div className="episode-number-badge">S{season} E{ep.episode_number}</div>
+                      {isWatched && (
+                        <div className="episode-watched-badge">
+                          <CheckCircle2 size={12} /> Watched
+                        </div>
+                      )}
+                    </div>
+                    <div className="episode-info">
+                      <h4 className="episode-title">{ep.episode_number}. {ep.name || `Episode ${ep.episode_number}`}</h4>
+                      {ep.overview && <p className="episode-overview">{ep.overview}</p>}
+                    </div>
                   </div>
-                </div>
-              )
-            })}
-          </div>
+                )
+              })}
+            </div>
+          )}
         </div>
       )}
       
       {details?.similar?.results && details.similar.results.length > 0 && (
-        <div className="recommendations-section">
+        <div className="recommendations-section" style={isMobile ? { padding: '0 1rem' } : {}}>
           <h2>More Like This</h2>
           <div className="recommendations-slider">
             {details.similar.results.map(item => (
@@ -297,6 +380,16 @@ const Player = () => {
             ))}
           </div>
         </div>
+      )}
+
+      {/* Floating Next Episode button on mobile */}
+      {isMobile && type === 'tv' && nextEp && (
+        <button 
+          className="floating-next-btn"
+          onClick={() => setEpisode(nextEp.episode_number)}
+        >
+          <SkipForward size={16} /> Next Ep
+        </button>
       )}
     </div>
   );

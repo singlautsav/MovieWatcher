@@ -64,24 +64,50 @@ const LiveTV = () => {
     }
   };
 
-  if (loading) return <div className="loading-text">Loading Live TV Channels...</div>;
+  if (loading) {
+    return (
+      <div className="livetv-page page-enter" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: '60vh' }}>
+        <div className="loading-spinner" />
+        <p style={{ color: 'var(--text-muted)', marginTop: '1rem' }}>Loading Live TV Channels...</p>
+      </div>
+    );
+  }
 
   return (
-    <div className="livetv-page">
+    <div className="livetv-page page-enter">
       <div className="livetv-layout">
+        {/* Player */}
+        <div className="player-container glass-panel">
+          {activeChannel ? (
+            <>
+              <h2 className="channel-title">{activeChannel.name}</h2>
+              <div className="video-wrapper">
+                <video ref={videoRef} controls></video>
+              </div>
+            </>
+          ) : (
+            <div className="placeholder-text">
+              Select a channel to start watching
+            </div>
+          )}
+        </div>
+
+        {/* Channel List */}
         <aside className="channel-list glass-panel">
-          <h2>Live TV</h2>
+          <h2 style={{ marginBottom: '0.75rem', fontSize: '1.3rem' }}>Channels</h2>
           
-          <select 
-            value={selectedCategory} 
-            onChange={e => setSelectedCategory(e.target.value)}
-            className="custom-select"
-            style={{ marginTop: '1rem', marginBottom: '1rem' }}
-          >
+          {/* Category Chips — scrollable horizontal */}
+          <div className="category-chips">
             {categories.map(cat => (
-              <option key={cat} value={cat}>{cat}</option>
+              <button
+                key={cat}
+                className={`category-chip ${selectedCategory === cat ? 'active' : ''}`}
+                onClick={() => setSelectedCategory(cat)}
+              >
+                {cat}
+              </button>
             ))}
-          </select>
+          </div>
 
           <div className="channel-buttons">
             {filteredChannels.map(c => (
@@ -93,24 +119,9 @@ const LiveTV = () => {
                 {c.name}
               </button>
             ))}
-            {filteredChannels.length === 0 && <p>No channels found.</p>}
+            {filteredChannels.length === 0 && <p style={{ color: 'var(--text-muted)', textAlign: 'center', padding: '1rem' }}>No channels found.</p>}
           </div>
         </aside>
-        
-        <div className="player-container glass-panel">
-          {activeChannel ? (
-            <>
-              <h2 className="channel-title">{activeChannel.name}</h2>
-              <div className="video-wrapper">
-                <video ref={videoRef} controls></video>
-              </div>
-            </>
-          ) : (
-            <div className="placeholder-text">
-              Select a channel from the list to start watching
-            </div>
-          )}
-        </div>
       </div>
     </div>
   );

@@ -1,13 +1,24 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { discoverContent, searchContent, getGenres } from '../services/tmdb';
 import MovieCard from '../components/MovieCard';
 import { Search, Filter, Star, X } from 'lucide-react';
 
+const useIsMobile = () => {
+  const [isMobile, setIsMobile] = useState(window.innerWidth <= 900);
+  useEffect(() => {
+    const handler = () => setIsMobile(window.innerWidth <= 900);
+    window.addEventListener('resize', handler);
+    return () => window.removeEventListener('resize', handler);
+  }, []);
+  return isMobile;
+};
+
 const Explore = () => {
   const { type } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
+  const isMobile = useIsMobile();
   
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -22,7 +33,8 @@ const Explore = () => {
   const [sortBy, setSortBy] = useState('popularity.desc');
   const [isSearchMode, setIsSearchMode] = useState(false);
   
-  const [showMobileFilters, setShowMobileFilters] = useState(false);
+  const [showFilters, setShowFilters] = useState(false);
+  const sentinelRef = useRef(null);
 
   useEffect(() => {
     getGenres(type || 'movie').then(data => {
@@ -58,6 +70,21 @@ const Explore = () => {
     fetchResults(1, false);
   }, [fetchResults]);
 
+  // Infinite scroll
+  useEffect(() => {
+    if (!sentinelRef.current) return;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries[0].isIntersecting && !loading && page < totalPages) {
+        const nextPage = page + 1;
+        setPage(nextPage);
+        fetchResults(nextPage, true);
+      }
+    }, { threshold: 0.1 });
+
+    observer.observe(sentinelRef.current);
+    return () => observer.disconnect();
+  }, [loading, page, totalPages, fetchResults]);
+
   const handleSearchSubmit = (e) => {
     e.preventDefault();
     if (searchQuery.trim()) {
@@ -73,16 +100,50 @@ const Explore = () => {
     setPage(1);
   };
 
-  const loadMore = () => {
-    if (page < totalPages) {
-      const nextPage = page + 1;
-      setPage(nextPage);
-      fetchResults(nextPage, true);
-    }
-  };
+  const selectedGenreName = genres.find(g => String(g.id) === String(selectedGenre))?.name;
+
+  // Filter content for the sidebar / bottom sheet
+  const filterContent = (
+    <>
+      <div className="filter-group">
+        <label>Sort By</label>
+        <select value={sortBy} onChange={(e) => setSortBy(e.target.value)} className="custom-select">
+          <option value="popularity.desc">Popularity (Desc)</option>
+          <option value="popularity.asc">Popularity (Asc)</option>
+          <option value="vote_average.desc">Rating (Desc)</option>
+          <option value="primary_release_date.desc">Newest First</option>
+          <option value="primary_release_date.asc">Oldest First</option>
+        </select>
+      </div>
+
+      <div className="filter-group">
+        <label>Genre</label>
+        <select value={selectedGenre} onChange={(e) => setSelectedGenre(e.target.value)} className="custom-select">
+          <option value="">All Genres</option>
+          {genres.map(g => (
+            <option key={g.id} value={g.id}>{g.name}</option>
+          ))}
+        </select>
+      </div>
+
+      <div className="filter-group">
+        <label className="range-label">
+          <span>Min Rating</span>
+          <span><Star size={14} fill="gold" color="gold" /> {minRating}+</span>
+        </label>
+        <input 
+          type="range" 
+          min="0" max="10" step="1" 
+          value={minRating} 
+          onChange={(e) => setMinRating(e.target.value)} 
+          className="custom-range"
+        />
+      </div>
+    </>
+  );
 
   return (
-    <div className="explore-page">
+    <div className="explore-page page-enter">
       <div className="explore-header">
         <h1>{isSearchMode ? `Search Results` : `Explore ${type === 'tv' ? 'TV Shows' : 'Movies'}`}</h1>
 
@@ -99,64 +160,64 @@ const Explore = () => {
         </form>
       </div>
 
+      {/* Active filter pills (mobile) */}
+      {!isSearchMode && (selectedGenreName || minRating > 0) && (
+        <div className="active-filters">
+          {selectedGenreName && (
+            <div className="active-filter-pill">
+              {selectedGenreName}
+              <button onClick={() => setSelectedGenre('')}><X size={12} /></button>
+            </div>
+          )}
+          {minRating > 0 && (
+            <div className="active-filter-pill">
+              ⭐ {minRating}+
+              <button onClick={() => setMinRating(0)}><X size={12} /></button>
+            </div>
+          )}
+        </div>
+      )}
+
       {!isSearchMode && (
-        <button className="mobile-filter-toggle btn" onClick={() => setShowMobileFilters(true)}>
-          <Filter size={20} /> Filters
+        <button className="mobile-filter-toggle btn" onClick={() => setShowFilters(true)}>
+          <Filter size={18} /> Filters
         </button>
       )}
 
       <div className="explore-layout">
-        {!isSearchMode && (
+        {/* Desktop sidebar */}
+        {!isSearchMode && !isMobile && (
+          <aside className="filters-sidebar glass-panel">
+            {filterContent}
+          </aside>
+        )}
+
+        {/* Mobile bottom sheet */}
+        {isMobile && (
           <>
-            <div className={`filters-overlay ${showMobileFilters ? 'active' : ''}`} onClick={() => setShowMobileFilters(false)}></div>
-            <aside className={`filters-sidebar glass-panel ${showMobileFilters ? 'mobile-open' : ''}`}>
-              <div className="filter-header-mobile">
+            <div 
+              className={`bottom-sheet-overlay ${showFilters ? 'active' : ''}`} 
+              onClick={() => setShowFilters(false)} 
+            />
+            <div className={`bottom-sheet ${showFilters ? 'open' : ''}`}>
+              <div className="bottom-sheet-handle" />
+              <div className="bottom-sheet-header">
                 <h3>Filters</h3>
-                <button onClick={() => setShowMobileFilters(false)} className="close-btn"><X size={24} /></button>
+                <button onClick={() => setShowFilters(false)} style={{ background: 'none', border: 'none', color: 'white', cursor: 'pointer' }}>
+                  <X size={22} />
+                </button>
               </div>
-
-              <div className="filter-group">
-                <label>Sort By</label>
-                <select value={sortBy} onChange={(e) => setSortBy(e.target.value)} className="custom-select">
-                  <option value="popularity.desc">Popularity (Desc)</option>
-                  <option value="popularity.asc">Popularity (Asc)</option>
-                  <option value="vote_average.desc">Rating (Desc)</option>
-                  <option value="primary_release_date.desc">Newest First</option>
-                  <option value="primary_release_date.asc">Oldest First</option>
-                </select>
+              <div className="bottom-sheet-content">
+                {filterContent}
               </div>
-
-              <div className="filter-group">
-                <label>Genre</label>
-                <select value={selectedGenre} onChange={(e) => setSelectedGenre(e.target.value)} className="custom-select">
-                  <option value="">All Genres</option>
-                  {genres.map(g => (
-                    <option key={g.id} value={g.id}>{g.name}</option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="filter-group">
-                <label className="range-label">
-                  <span>Min Rating</span>
-                  <span><Star size={14} fill="gold" color="gold" /> {minRating}+</span>
-                </label>
-                <input 
-                  type="range" 
-                  min="0" max="10" step="1" 
-                  value={minRating} 
-                  onChange={(e) => setMinRating(e.target.value)} 
-                  className="custom-range"
-                />
-              </div>
-            </aside>
+            </div>
           </>
         )}
 
         <div className="explore-content">
           {isSearchMode && (
-            <div style={{ marginBottom: '2rem' }}>
-              <button className="btn" onClick={clearSearch}>← Back to Explore</button>
+            <div style={{ marginBottom: '1.5rem' }}>
+              <button className="btn" onClick={clearSearch} style={{ fontSize: '0.85rem', padding: '0.4rem 1rem' }}>← Back to Explore</button>
             </div>
           )}
 
@@ -173,13 +234,9 @@ const Explore = () => {
                 ))}
               </div>
               
-              {loading && <div className="loading-text">Loading...</div>}
-              
-              {!loading && page < totalPages && (
-                <div className="load-more-container">
-                  <button className="btn" onClick={loadMore}>Load More</button>
-                </div>
-              )}
+              {/* Infinite scroll sentinel */}
+              <div ref={sentinelRef} className="scroll-sentinel" />
+              {loading && <div className="loading-spinner" />}
             </>
           )}
         </div>

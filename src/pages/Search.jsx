@@ -3,6 +3,14 @@ import { searchContent } from '../services/tmdb';
 import MovieCard from '../components/MovieCard';
 import { Search as SearchIcon, X } from 'lucide-react';
 
+const SearchSkeleton = () => (
+  <div className="grid-layout">
+    {Array.from({ length: 12 }).map((_, i) => (
+      <div key={i} className="skeleton" style={{ height: '200px', borderRadius: '0.5rem' }} />
+    ))}
+  </div>
+);
+
 const Search = () => {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState([]);
@@ -10,6 +18,7 @@ const Search = () => {
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const inputRef = useRef(null);
+  const sentinelRef = useRef(null);
 
   useEffect(() => {
     // Auto focus the search input when the page loads
@@ -45,37 +54,75 @@ const Search = () => {
     return () => clearTimeout(delayDebounceFn);
   }, [query]);
 
-  const loadMore = () => {
-    if (page < totalPages) {
-      const nextPage = page + 1;
-      setPage(nextPage);
-      fetchResults(query, nextPage, true);
-    }
-  };
+  // Infinite scroll
+  useEffect(() => {
+    if (!sentinelRef.current) return;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries[0].isIntersecting && !loading && page < totalPages && query.trim()) {
+        const nextPage = page + 1;
+        setPage(nextPage);
+        fetchResults(query, nextPage, true);
+      }
+    }, { threshold: 0.1 });
+
+    observer.observe(sentinelRef.current);
+    return () => observer.disconnect();
+  }, [loading, page, totalPages, query]);
 
   return (
-    <div className="explore-page" style={{ minHeight: '100vh', paddingTop: '100px' }}>
-      <div className="explore-header" style={{ display: 'flex', justifyContent: 'center', marginBottom: '3rem' }}>
-        <div className="search-bar" style={{ width: '100%', maxWidth: '600px', display: 'flex', alignItems: 'center', background: 'rgba(255,255,255,0.1)', borderRadius: '30px', padding: '0.5rem 1.5rem', border: '1px solid rgba(255,255,255,0.2)' }}>
-          <SearchIcon size={20} color="var(--text-muted)" style={{ marginRight: '1rem' }} />
+    <div className="explore-page search-page-mobile page-enter" style={{ minHeight: '100vh', paddingTop: '100px' }}>
+      {/* Sticky Search Bar */}
+      <div className="search-sticky">
+        <div style={{ 
+          width: '100%', 
+          maxWidth: '600px', 
+          margin: '0 auto',
+          display: 'flex', 
+          alignItems: 'center', 
+          background: 'rgba(255,255,255,0.08)', 
+          borderRadius: '2rem', 
+          padding: '0.6rem 1.25rem', 
+          border: '1px solid rgba(255,255,255,0.12)',
+          transition: 'border-color 0.3s ease'
+        }}>
+          <SearchIcon size={18} color="var(--text-muted)" style={{ marginRight: '0.75rem', flexShrink: 0 }} />
           <input 
             ref={inputRef}
             type="text" 
             placeholder="Search for movies, TV shows..." 
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            style={{ flex: 1, background: 'transparent', border: 'none', color: 'white', fontSize: '1.2rem', outline: 'none' }}
+            style={{ 
+              flex: 1, 
+              background: 'transparent', 
+              border: 'none', 
+              color: 'white', 
+              fontSize: '1rem', 
+              outline: 'none',
+              fontFamily: 'Outfit, sans-serif'
+            }}
           />
           {query && (
-            <button onClick={() => setQuery('')} style={{ background: 'transparent', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center' }}>
-              <X size={20} color="var(--text-muted)" />
+            <button 
+              onClick={() => setQuery('')} 
+              style={{ 
+                background: 'rgba(255,255,255,0.1)', 
+                border: 'none', 
+                cursor: 'pointer', 
+                display: 'flex', 
+                alignItems: 'center',
+                borderRadius: '50%',
+                padding: '4px'
+              }}
+            >
+              <X size={16} color="var(--text-muted)" />
             </button>
           )}
         </div>
       </div>
 
       {loading && page === 1 ? (
-        <div style={{ textAlign: 'center', color: 'var(--text-muted)' }}>Searching...</div>
+        <SearchSkeleton />
       ) : results.length > 0 ? (
         <>
           <div className="grid-layout">
@@ -83,23 +130,19 @@ const Search = () => {
               <MovieCard key={`${item.media_type}-${item.id}`} item={item} type={item.media_type} />
             ))}
           </div>
-          {page < totalPages && (
-            <div style={{ textAlign: 'center', marginTop: '2rem' }}>
-              <button className="btn" onClick={loadMore} disabled={loading}>
-                {loading ? 'Loading...' : 'Load More'}
-              </button>
-            </div>
-          )}
+          {/* Infinite scroll sentinel */}
+          <div ref={sentinelRef} className="scroll-sentinel" />
+          {loading && <div className="loading-spinner" />}
         </>
       ) : query.trim() !== '' ? (
-        <div style={{ textAlign: 'center', color: 'var(--text-muted)' }}>
-          <h2>No results found for "{query}"</h2>
-          <p>Try checking your spelling or using more general terms.</p>
+        <div style={{ textAlign: 'center', color: 'var(--text-muted)', marginTop: '3rem' }}>
+          <h2 style={{ fontSize: '1.3rem', marginBottom: '0.5rem' }}>No results found for "{query}"</h2>
+          <p style={{ fontSize: '0.9rem' }}>Try checking your spelling or using more general terms.</p>
         </div>
       ) : (
         <div style={{ textAlign: 'center', color: 'var(--text-muted)', marginTop: '4rem' }}>
-          <SearchIcon size={64} style={{ opacity: 0.2, marginBottom: '1rem' }} />
-          <h2>What do you want to watch?</h2>
+          <SearchIcon size={56} style={{ opacity: 0.15, marginBottom: '1rem' }} />
+          <h2 style={{ fontSize: '1.3rem' }}>What do you want to watch?</h2>
         </div>
       )}
     </div>
