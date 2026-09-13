@@ -1,6 +1,6 @@
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useState, useEffect } from 'react';
-import { Home, Search, Tv, User } from 'lucide-react';
+import { Film, Tv, Radio, Search } from 'lucide-react';
 
 const Navbar = () => {
   const location = useLocation();
@@ -18,16 +18,35 @@ const Navbar = () => {
   }, []);
 
   const bottomNavItems = [
-    { path: '/', icon: Home, label: 'Home' },
+    { path: '/movies', icon: Film, label: 'Movie' },
+    { path: '/tv', icon: Tv, label: 'TV series' },
+    { path: '/live', icon: Radio, label: 'Live TV' },
     { path: '/search', icon: Search, label: 'Search' },
-    { path: '/live', icon: Tv, label: 'Live TV' },
-    { path: '/movies', icon: User, label: 'Profile' },
   ];
 
-  // Check if current page matches — for profile item, we treat /movies and /tv as sub-pages of "home"
   const isBottomActive = (path) => {
-    if (path === '/') return location.pathname === '/' || location.pathname === '/movies' || location.pathname === '/tv';
-    return location.pathname === path || location.pathname.startsWith(path + '/');
+    if (path === '/movies') {
+      return (
+        location.pathname === '/movies' ||
+        location.pathname === '/' ||
+        location.pathname.startsWith('/play/movie') ||
+        location.pathname.startsWith('/explore/movie')
+      );
+    }
+    if (path === '/tv') {
+      return (
+        location.pathname === '/tv' ||
+        location.pathname.startsWith('/play/tv') ||
+        location.pathname.startsWith('/explore/tv')
+      );
+    }
+    if (path === '/live') {
+      return location.pathname === '/live' || location.pathname.startsWith('/live');
+    }
+    if (path === '/search') {
+      return location.pathname === '/search' || location.pathname.startsWith('/search');
+    }
+    return location.pathname === path;
   };
 
   return (

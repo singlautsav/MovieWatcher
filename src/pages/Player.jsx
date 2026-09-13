@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useEffect, useState, useRef } from 'react';
+import { createPortal } from 'react-dom';
+import { useParams } from 'react-router-dom';
 import { getDetails, getSeasonDetails } from '../services/tmdb';
-import { ChevronLeft, Plus, Check, CheckCircle2, Play, SkipForward } from 'lucide-react';
+import { ChevronDown, Plus, Check, Star, Server, X, CheckCircle2, Play, SkipForward } from 'lucide-react';
 import { useUser } from '../context/UserContext';
 import MovieCard from '../components/MovieCard';
 
@@ -19,11 +20,16 @@ const useIsMobile = () => {
 
 const Player = () => {
   const { type, id } = useParams();
-  const navigate = useNavigate();
   const isMobile = useIsMobile();
   const [details, setDetails] = useState(null);
   
-  const [providerIndex, setProviderIndex] = useState(0);
+  const [selectedServerName, setSelectedServerName] = useState(() => {
+    try {
+      return localStorage.getItem('preferredServer') || '';
+    } catch(e) {
+      return '';
+    }
+  });
   const [season, setSeason] = useState(1);
   const [episode, setEpisode] = useState(1);
   const [seasonData, setSeasonData] = useState(null);
@@ -31,9 +37,53 @@ const Player = () => {
   const [workingProviders, setWorkingProviders] = useState([]);
   const [probing, setProbing] = useState(true);
 
-  const { toggleWatchlist, isInWatchlist, markWatched, getWatchedProgress } = useUser();
-  const isSaved = isInWatchlist(Number(id));
+  const { markWatched, getWatchedProgress } = useUser();
   const progress = getWatchedProgress(id);
+
+  const [serverDropdownOpen, setServerDropdownOpen] = useState(false);
+  const dropdownRef = useRef(null);
+
+  // Close dropdown on outside click or Escape
+  useEffect(() => {
+    const handleClickOutside = (event) => {
+      // If clicking inside the mobile sheet or dropdown menu/trigger, do not close via outside-click
+      if (event.target.closest && (
+        event.target.closest('.server-dropdown-menu') || 
+        event.target.closest('.server-modal-root') || 
+        event.target.closest('.server-dropdown-trigger')
+      )) {
+        return;
+      }
+      if (dropdownRef.current && !dropdownRef.current.contains(event.target)) {
+        setServerDropdownOpen(false);
+      }
+    };
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape') {
+        setServerDropdownOpen(false);
+      }
+    };
+    if (serverDropdownOpen) {
+      document.addEventListener('mousedown', handleClickOutside);
+      document.addEventListener('keydown', handleKeyDown);
+    }
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [serverDropdownOpen]);
+
+  // Prevent background scroll when mobile bottom sheet is open
+  useEffect(() => {
+    if (serverDropdownOpen && isMobile) {
+      document.body.style.overflow = 'hidden';
+    } else {
+      document.body.style.overflow = '';
+    }
+    return () => {
+      document.body.style.overflow = '';
+    };
+  }, [serverDropdownOpen, isMobile]);
 
   useEffect(() => {
     // Debugging: Listen for any cross-origin messages from the iframe!
@@ -95,20 +145,7 @@ const Player = () => {
             if (data.ok) {
               setWorkingProviders(prev => {
                 const newArr = [...prev, provider];
-                // Keep them sorted by original priority
-                const sorted = available.filter(p => newArr.includes(p));
-                
-                let pref = null;
-                try { pref = localStorage.getItem('preferredServer'); } catch(e) {}
-                
-                if (pref) {
-                  const prefIdx = sorted.findIndex(p => p.name === pref);
-                  if (prefIdx !== -1) {
-                    setProviderIndex(prefIdx);
-                  }
-                }
-                
-                return sorted;
+                return available.filter(p => newArr.includes(p));
               });
               
               if (!foundFirst) {
@@ -147,7 +184,7 @@ const Player = () => {
   }
 
   const imdbId = details.imdb_id || details.external_ids?.imdb_id;
-  const currentProvider = workingProviders[providerIndex] || workingProviders[0];
+  const currentProvider = (selectedServerName && workingProviders.find(p => p.name === selectedServerName)) || workingProviders[0];
   const iframeSrc = currentProvider ? currentProvider.getUrl(type, id, imdbId, season, episode) : '';
 
   const handleNextEpisode = () => {
@@ -173,66 +210,235 @@ const Player = () => {
     }
   }
 
-  const handleServerSelect = (idx) => {
-    setProviderIndex(idx);
-    if (workingProviders[idx]) {
-      try {
-        localStorage.setItem('preferredServer', workingProviders[idx].name);
-      } catch(err) {}
-    }
+  const handleServerSelect = (serverName) => {
+    setSelectedServerName(serverName);
+    try {
+      localStorage.setItem('preferredServer', serverName);
+    } catch(err) {}
   };
+
+
+
+  const releaseYear = (details?.release_date || details?.first_air_date)
+    ? new Date(details.release_date || details.first_air_date).getFullYear()
+    : null;
+
+  const runtimeStr = details?.runtime
+    ? `${Math.floor(details.runtime / 60)}h ${details.runtime % 60}m`
+    : null;
+
+  const ratingStr = details?.vote_average ? details.vote_average.toFixed(1) : null;
+  const genresStr = details?.genres?.slice(0, 2).map(g => g.name).join(' • ');
+
+  const currentEp = seasonData?.episodes?.find(e => e.episode_number === episode);
 
   return (
     <div className="player-page page-enter">
-      <div className="player-header">
-        <div className="player-title-section">
-          <button className="btn back-btn" onClick={() => navigate(-1)}><ChevronLeft size={18} /> Back</button>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
-            <h1>{details.title || details.name}</h1>
+      {/* Redesigned 2-Row Compact Player Header */}
+      {/* Redesigned 2-Row Compact Player Header */}
+      <div className="player-header glass-panel">
+        {/* ROW 1: Controls (Back Icon on Left, Server Dropdown on Right) */}
+        <div className="player-controls-row">
+          {/* Back Icon Button */}
+          <button 
+            className="player-back-icon-btn" 
+            onClick={handleBack}
+            aria-label="Go back"
+            title="Go back"
+          >
+            <ChevronLeft size={22} />
+          </button>
+
+          {/* Server Dropdown Selector on Top Right */}
+          <div className="server-dropdown-wrapper" ref={dropdownRef}>
             <button 
-              className="btn" 
-              style={{ 
-                padding: '0.35rem 0.8rem', 
-                fontSize: '0.85rem',
-                background: isSaved ? 'var(--primary)' : 'rgba(255,255,255,0.1)' 
-              }} 
-              onClick={() => toggleWatchlist({ ...details, media_type: type })}
+              className={`server-dropdown-trigger ${serverDropdownOpen ? 'active' : ''}`}
+              onClick={() => setServerDropdownOpen(prev => !prev)}
+              aria-expanded={serverDropdownOpen}
+              aria-haspopup="listbox"
+              type="button"
             >
-              {isSaved ? <><Check size={14}/> In My List</> : <><Plus size={14}/> Add to List</>}
+              <div className="server-trigger-content">
+                <span className="server-live-dot" />
+                <span className="server-active-name">{currentProvider?.name || 'Server 1'}</span>
+              </div>
+              <div className="server-trigger-badge-wrap">
+                <span className="server-online-count">{workingProviders.length} Online</span>
+                <ChevronDown size={14} className={`server-chevron ${serverDropdownOpen ? 'open' : ''}`} />
+              </div>
             </button>
+
+            {/* Dropdown Menu (Desktop) / Bottom Sheet Modal (Mobile) */}
+            {serverDropdownOpen && (
+              isMobile ? (
+                createPortal(
+                  <div className="server-modal-root">
+                    <div 
+                      className="server-dropdown-backdrop" 
+                      onClick={() => setServerDropdownOpen(false)} 
+                    />
+                    <div className="server-dropdown-menu mobile-sheet glass-panel" role="listbox">
+                      <div className="server-sheet-drag-handle" />
+                      <div className="server-menu-header">
+                        <div className="server-menu-title-group">
+                          <Server size={18} className="server-menu-icon" />
+                          <span className="server-menu-title">Select Server</span>
+                        </div>
+                        <div className="server-menu-header-right">
+                          <span className="server-verified-chip">{workingProviders.length} Online</span>
+                          <button 
+                            type="button"
+                            className="server-sheet-close"
+                            onClick={() => setServerDropdownOpen(false)}
+                            aria-label="Close"
+                          >
+                            <X size={18} />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="server-menu-list">
+                        {workingProviders.map((p, idx) => {
+                          const isCurrent = p.name === currentProvider?.name;
+                          return (
+                            <button
+                              key={p.name}
+                              type="button"
+                              className={`server-menu-item ${isCurrent ? 'selected' : ''}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleServerSelect(p.name);
+                                setServerDropdownOpen(false);
+                              }}
+                              role="option"
+                              aria-selected={isCurrent}
+                            >
+                              <div className="server-item-left">
+                                <span className={`server-status-dot ${isCurrent ? 'active' : ''}`} />
+                                <span className="server-item-name">{p.name}</span>
+                                {idx === 0 && <span className="server-tag-fast">Fastest</span>}
+                                {idx === 1 && <span className="server-tag-hd">HD 1080p</span>}
+                              </div>
+                              {isCurrent && (
+                                <div className="server-item-active-pill">
+                                  <Check size={15} />
+                                  <span>Active</span>
+                                </div>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>,
+                  document.body
+                )
+              ) : (
+                <>
+                  <div 
+                    className="server-dropdown-backdrop" 
+                    onClick={() => setServerDropdownOpen(false)} 
+                  />
+                  <div className="server-dropdown-menu glass-panel" role="listbox">
+                    <div className="server-menu-header">
+                      <div className="server-menu-title-group">
+                        <Server size={16} className="server-menu-icon" />
+                        <span className="server-menu-title">Select Server</span>
+                      </div>
+                      <div className="server-menu-header-right">
+                        <span className="server-verified-chip">{workingProviders.length} Online</span>
+                      </div>
+                    </div>
+
+                    <div className="server-menu-list">
+                      {workingProviders.map((p, idx) => {
+                        const isCurrent = p.name === currentProvider?.name;
+                        return (
+                          <button
+                            key={p.name}
+                            type="button"
+                            className={`server-menu-item ${isCurrent ? 'selected' : ''}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleServerSelect(p.name);
+                              setServerDropdownOpen(false);
+                            }}
+                            role="option"
+                            aria-selected={isCurrent}
+                          >
+                            <div className="server-item-left">
+                              <span className={`server-status-dot ${isCurrent ? 'active' : ''}`} />
+                              <span className="server-item-name">{p.name}</span>
+                              {idx === 0 && <span className="server-tag-fast">Fastest</span>}
+                              {idx === 1 && <span className="server-tag-hd">HD 1080p</span>}
+                            </div>
+                            {isCurrent && (
+                              <div className="server-item-active-pill">
+                                <Check size={14} />
+                                <span>Active</span>
+                              </div>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </>
+              )
+            )}
           </div>
-          {type === 'tv' && <h3>Season {season} Episode {episode}</h3>}
         </div>
-        
-        {/* Server selector — pills on mobile, dropdown on desktop */}
-        <div className="server-selector">
-          <span>Server:</span>
-          {isMobile ? (
-            <div className="server-pills">
-              {workingProviders.map((p, idx) => (
-                <button
-                  key={p.name}
-                  className={`server-pill ${idx === providerIndex ? 'active' : ''}`}
-                  onClick={() => handleServerSelect(idx)}
-                >
-                  {p.name}
-                </button>
-              ))}
-            </div>
-          ) : (
-            <select 
-              className="custom-select" 
-              value={providerIndex} 
-              onChange={(e) => handleServerSelect(Number(e.target.value))}
-              style={{ minWidth: '200px' }}
-            >
-              {workingProviders.map((p, idx) => (
-                <option key={p.name} value={idx}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-          )}
+
+        {/* ROW 2: Title & Metadata Badges */}
+        <div className="player-title-info">
+          <h1 className="player-title" title={details.title || details.name}>
+            {details.title || details.name}
+          </h1>
+          
+          {/* Metadata Badges */}
+          <div className="player-meta-badges">
+            {type === 'tv' ? (
+              <>
+                <span className="player-badge tv-ep-badge">S{season} : E{episode}</span>
+                {currentEp?.name && (
+                  <span className="player-ep-title" title={currentEp.name}>
+                    {currentEp.name}
+                  </span>
+                )}
+                {ratingStr && (
+                  <span className="player-rating-badge">
+                    <Star size={11} fill="#eab308" color="#eab308" />
+                    {ratingStr}
+                  </span>
+                )}
+              </>
+            ) : (
+              <>
+                {releaseYear && <span className="player-meta-item">{releaseYear}</span>}
+                {runtimeStr && (
+                  <>
+                    <span className="meta-sep">•</span>
+                    <span className="player-meta-item">{runtimeStr}</span>
+                  </>
+                )}
+                {ratingStr && (
+                  <>
+                    <span className="meta-sep">•</span>
+                    <span className="player-rating-badge">
+                      <Star size={11} fill="#eab308" color="#eab308" />
+                      {ratingStr}
+                    </span>
+                  </>
+                )}
+                {genresStr && (
+                  <>
+                    <span className="meta-sep">•</span>
+                    <span className="player-meta-genre">{genresStr}</span>
+                  </>
+                )}
+              </>
+            )}
+          </div>
         </div>
       </div>
 
@@ -244,6 +450,7 @@ const Player = () => {
           </div>
         ) : (
           <iframe 
+            key={currentProvider?.name || 'player-stream'}
             src={iframeSrc} 
             allowFullScreen 
             title="Video Player"
