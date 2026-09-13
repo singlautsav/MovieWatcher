@@ -187,19 +187,6 @@ const Player = () => {
   const currentProvider = (selectedServerName && workingProviders.find(p => p.name === selectedServerName)) || workingProviders[0];
   const iframeSrc = currentProvider ? currentProvider.getUrl(type, id, imdbId, season, episode) : '';
 
-  const handleNextEpisode = () => {
-    if (seasonData && episode < seasonData.episodes.length) {
-      setEpisode(e => e + 1);
-    } else {
-      const nextSeason = details.seasons.find(s => s.season_number === season + 1);
-      if (nextSeason) {
-        setSeason(season + 1);
-        setEpisode(1);
-      } else {
-        alert("No more episodes!");
-      }
-    }
-  };
 
   // Calculate next episode for floating button
   let nextEp = null;
@@ -478,7 +465,6 @@ const Player = () => {
 
           <div className="tv-controls-header">
             <h3>Episodes</h3>
-            <button className="btn next-btn" onClick={handleNextEpisode}>Mark Watched & Next ⏭</button>
           </div>
           
           <div className="season-tabs">
