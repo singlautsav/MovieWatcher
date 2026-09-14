@@ -315,20 +315,12 @@ const Player = () => {
                             >
                               <div className="server-item-left">
                                 <span className={`server-status-dot ${isCurrent ? 'active' : ''}`} />
-                                <div className="server-info-col">
-                                  <div className="server-title-row">
-                                    <span className="server-item-name">{p.name}</span>
-                                    {p.label && <span className="server-item-provider-label">{p.label}</span>}
-                                    {p.badge && (
-                                      <span className={`server-ad-badge ${p.adLevel || 'clean'}`}>
-                                        {p.badge}
-                                      </span>
-                                    )}
-                                  </div>
-                                  {p.tag && (
-                                    <span className="server-item-subtext">{p.tag}</span>
-                                  )}
-                                </div>
+                                <span className="server-item-name">{p.name}</span>
+                                {p.badge && (
+                                  <span className={`server-ad-badge ${p.adLevel || 'clean'}`}>
+                                    {p.badge}
+                                  </span>
+                                )}
                               </div>
                               {isCurrent && (
                                 <div className="server-item-active-pill">
@@ -379,20 +371,12 @@ const Player = () => {
                           >
                             <div className="server-item-left">
                               <span className={`server-status-dot ${isCurrent ? 'active' : ''}`} />
-                              <div className="server-info-col">
-                                <div className="server-title-row">
-                                  <span className="server-item-name">{p.name}</span>
-                                  {p.label && <span className="server-item-provider-label">{p.label}</span>}
-                                  {p.badge && (
-                                    <span className={`server-ad-badge ${p.adLevel || 'clean'}`}>
-                                      {p.badge}
-                                    </span>
-                                  )}
-                                </div>
-                                {p.tag && (
-                                  <span className="server-item-subtext">{p.tag}</span>
-                                )}
-                              </div>
+                              <span className="server-item-name">{p.name}</span>
+                              {p.badge && (
+                                <span className={`server-ad-badge ${p.adLevel || 'clean'}`}>
+                                  {p.badge}
+                                </span>
+                              )}
                             </div>
                             {isCurrent && (
                               <div className="server-item-active-pill">

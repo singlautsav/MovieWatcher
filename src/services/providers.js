@@ -1,12 +1,9 @@
 export const STREAM_PROVIDERS = [
-  // --- TIER 1: ✨ AD-FREE (ZERO POPUPS, CLEANEST STREAMING) ---
+  // --- TIER 1: ✨ NO ADS ---
   { 
     name: 'Server 1',
-    label: 'VidLink',
     badge: '✨ No Ads',
     adLevel: 'clean',
-    quality: '1080p HD',
-    tag: 'Zero Popups • Smooth HTML5',
     reqImdb: false, 
     isWrapper: false,
     getUrl: (type, tmdb, imdb, s, e) => type === 'movie' 
@@ -15,11 +12,8 @@ export const STREAM_PROVIDERS = [
   },
   { 
     name: 'Server 2',
-    label: 'VidSrc Pro',
     badge: '✨ No Ads',
     adLevel: 'clean',
-    quality: '1080p HD',
-    tag: 'Direct HTML5 • Fast CDN',
     reqImdb: false, 
     isWrapper: false,
     getUrl: (type, tmdb, imdb, s, e) => type === 'movie' 
@@ -28,11 +22,8 @@ export const STREAM_PROVIDERS = [
   },
   { 
     name: 'Server 3',
-    label: 'Videasy',
     badge: '✨ No Ads',
     adLevel: 'clean',
-    quality: '1080p HD',
-    tag: 'Clean Interface • Fast',
     reqImdb: false, 
     isWrapper: false,
     getUrl: (type, tmdb, imdb, s, e) => type === 'movie' 
@@ -41,11 +32,8 @@ export const STREAM_PROVIDERS = [
   },
   { 
     name: 'Server 4',
-    label: 'AnyEmbed',
     badge: '✨ No Ads',
     adLevel: 'clean',
-    quality: '1080p HD',
-    tag: 'Cast Enabled • Ad-Free',
     reqImdb: false, 
     isWrapper: false,
     getUrl: (type, tmdb, imdb, s, e) => type === 'movie' 
@@ -54,11 +42,8 @@ export const STREAM_PROVIDERS = [
   },
   { 
     name: 'Server 5',
-    label: 'VidJoy',
     badge: '✨ No Ads',
     adLevel: 'clean',
-    quality: '1080p HD',
-    tag: 'Direct Stream • Clean',
     reqImdb: false, 
     isWrapper: false,
     getUrl: (type, tmdb, imdb, s, e) => type === 'movie' 
@@ -67,11 +52,8 @@ export const STREAM_PROVIDERS = [
   },
   { 
     name: 'Server 6',
-    label: 'CineScratch',
     badge: '✨ No Ads',
     adLevel: 'clean',
-    quality: '1080p HD',
-    tag: 'Ultra-Fast Load',
     reqImdb: false, 
     isWrapper: false,
     getUrl: (type, tmdb, imdb, s, e) => type === 'movie' 
@@ -79,14 +61,11 @@ export const STREAM_PROVIDERS = [
       : `https://cinescratch.com/tv/${tmdb}/${s}/${e}` 
   },
 
-  // --- TIER 2: 🛡️ LOW ADS (HIGH SPEED, MINIMAL/NO DISRUPTIONS) ---
+  // --- TIER 2: 🛡️ LOW ADS ---
   { 
     name: 'Server 7',
-    label: 'Hexa Stream',
     badge: '🛡️ Low Ads',
-    adLevel: 'minimal',
-    quality: '1080p HD',
-    tag: 'High Bitrate Stream',
+    adLevel: 'low',
     reqImdb: false, 
     isWrapper: false,
     getUrl: (type, tmdb, imdb, s, e) => type === 'movie' 
@@ -95,11 +74,8 @@ export const STREAM_PROVIDERS = [
   },
   { 
     name: 'Server 8',
-    label: 'SmashyStream',
     badge: '🛡️ Low Ads',
-    adLevel: 'minimal',
-    quality: '1080p HD',
-    tag: 'Multi-Source Fallback',
+    adLevel: 'low',
     reqImdb: false, 
     isWrapper: false,
     getUrl: (type, tmdb, imdb, s, e) => type === 'movie' 
@@ -108,11 +84,8 @@ export const STREAM_PROVIDERS = [
   },
   { 
     name: 'Server 9',
-    label: 'VidKing',
     badge: '🛡️ Low Ads',
-    adLevel: 'minimal',
-    quality: '1080p HD',
-    tag: 'Videasy Engine',
+    adLevel: 'low',
     reqImdb: false, 
     isWrapper: false,
     getUrl: (type, tmdb, imdb, s, e) => type === 'movie' 
@@ -121,11 +94,8 @@ export const STREAM_PROVIDERS = [
   },
   { 
     name: 'Server 10',
-    label: '111Movies',
     badge: '🛡️ Low Ads',
-    adLevel: 'minimal',
-    quality: '1080p HD',
-    tag: 'Fast Cloud Buffer',
+    adLevel: 'low',
     reqImdb: false, 
     isWrapper: false,
     getUrl: (type, tmdb, imdb, s, e) => type === 'movie' 
@@ -134,11 +104,8 @@ export const STREAM_PROVIDERS = [
   },
   { 
     name: 'Server 11',
-    label: 'Peachify',
     badge: '🛡️ Low Ads',
-    adLevel: 'minimal',
-    quality: '1080p HD',
-    tag: 'HD CDN Stream',
+    adLevel: 'low',
     reqImdb: false, 
     isWrapper: false,
     getUrl: (type, tmdb, imdb, s, e) => type === 'movie' 
@@ -146,14 +113,11 @@ export const STREAM_PROVIDERS = [
       : `https://peachify.top/embed/tv/${tmdb}/${s}/${e}` 
   },
 
-  // --- TIER 3: ⚡ FAST STABLE BACKUPS ---
+  // --- TIER 3: ⚡ HAS ADS ---
   { 
     name: 'Server 12',
-    label: '2Embed Vnest',
-    badge: '⚡ Fast',
-    adLevel: 'standard',
-    quality: '1080p HD',
-    tag: 'Global Streaming CDN',
+    badge: '⚡ Has Ads',
+    adLevel: 'ads',
     reqImdb: false, 
     isWrapper: false,
     getUrl: (type, tmdb, imdb, s, e) => type === 'movie' 
@@ -162,11 +126,8 @@ export const STREAM_PROVIDERS = [
   },
   { 
     name: 'Server 13',
-    label: '2Embed Skin',
-    badge: '⚡ Fast',
-    adLevel: 'standard',
-    quality: '1080p HD',
-    tag: 'High Availability Mirror',
+    badge: '⚡ Has Ads',
+    adLevel: 'ads',
     reqImdb: false, 
     isWrapper: false,
     getUrl: (type, tmdb, imdb, s, e) => type === 'movie' 
@@ -175,11 +136,8 @@ export const STREAM_PROVIDERS = [
   },
   { 
     name: 'Server 14',
-    label: 'VidFast',
-    badge: '⚡ Fast',
-    adLevel: 'standard',
-    quality: '1080p HD',
-    tag: 'High Speed Server',
+    badge: '⚡ Has Ads',
+    adLevel: 'ads',
     reqImdb: false, 
     isWrapper: false,
     getUrl: (type, tmdb, imdb, s, e) => type === 'movie' 
@@ -188,11 +146,8 @@ export const STREAM_PROVIDERS = [
   },
   { 
     name: 'Server 15',
-    label: 'AutoEmbed',
-    badge: '⚡ Fast',
-    adLevel: 'standard',
-    quality: '1080p HD',
-    tag: 'Multi-Host Resolver',
+    badge: '⚡ Has Ads',
+    adLevel: 'ads',
     reqImdb: false, 
     isWrapper: false,
     getUrl: (type, tmdb, imdb, s, e) => type === 'movie' 
@@ -201,11 +156,8 @@ export const STREAM_PROVIDERS = [
   },
   { 
     name: 'Server 16',
-    label: 'VidSrc PM',
-    badge: '⚡ Fast',
-    adLevel: 'standard',
-    quality: '1080p HD',
-    tag: 'Classic Mirror',
+    badge: '⚡ Has Ads',
+    adLevel: 'ads',
     reqImdb: false, 
     isWrapper: false,
     getUrl: (type, tmdb, imdb, s, e) => type === 'movie' 
@@ -214,11 +166,8 @@ export const STREAM_PROVIDERS = [
   },
   { 
     name: 'Server 17',
-    label: 'NontonGo',
-    badge: '⚡ Fast',
-    adLevel: 'standard',
-    quality: '1080p HD',
-    tag: 'Open Frame Provider',
+    badge: '⚡ Has Ads',
+    adLevel: 'ads',
     reqImdb: false, 
     isWrapper: false,
     getUrl: (type, tmdb, imdb, s, e) => type === 'movie' 
@@ -227,11 +176,8 @@ export const STREAM_PROVIDERS = [
   },
   { 
     name: 'Server 18',
-    label: 'AirFlix',
-    badge: '⚡ Fast',
-    adLevel: 'standard',
-    quality: '1080p HD',
-    tag: 'Direct AirFlix Stream',
+    badge: '⚡ Has Ads',
+    adLevel: 'ads',
     reqImdb: false, 
     isWrapper: false,
     getUrl: (type, tmdb, imdb, s, e) => type === 'movie' 
@@ -240,11 +186,8 @@ export const STREAM_PROVIDERS = [
   },
   { 
     name: 'Server 19',
-    label: 'Mov2Day',
-    badge: '⚡ Fast',
-    adLevel: 'standard',
-    quality: '1080p HD',
-    tag: 'Cloud Stream Network',
+    badge: '⚡ Has Ads',
+    adLevel: 'ads',
     reqImdb: false, 
     isWrapper: false,
     getUrl: (type, tmdb, imdb, s, e) => type === 'movie' 
