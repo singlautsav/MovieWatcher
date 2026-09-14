@@ -42,6 +42,13 @@ const Player = () => {
 
   const [serverDropdownOpen, setServerDropdownOpen] = useState(false);
   const dropdownRef = useRef(null);
+  const [isOverviewExpanded, setIsOverviewExpanded] = useState(false);
+  const [synopsisTab, setSynopsisTab] = useState('episode');
+
+  useEffect(() => {
+    setIsOverviewExpanded(false);
+    setSynopsisTab('episode');
+  }, [type, id, season, episode]);
 
   // Close dropdown on outside click or Escape
   useEffect(() => {
@@ -218,6 +225,14 @@ const Player = () => {
   const genresStr = details?.genres?.slice(0, 2).map(g => g.name).join(' • ');
 
   const currentEp = seasonData?.episodes?.find(e => e.episode_number === episode);
+
+  // Synopsis metadata
+  const castMembers = details?.credits?.cast?.slice(0, 5).map(c => c.name).join(', ');
+  const director = details?.credits?.crew?.find(c => c.job === 'Director')?.name;
+  const creator = details?.created_by?.map(c => c.name).join(', ');
+  const activeOverviewText = type === 'tv'
+    ? (synopsisTab === 'episode' ? (currentEp?.overview || details?.overview) : details?.overview)
+    : details?.overview;
 
   return (
     <div className="player-page page-enter">
@@ -431,6 +446,118 @@ const Player = () => {
         )}
       </div>
       
+      {/* Synopsis / Overview Panel */}
+      <div className="player-synopsis-panel glass-panel">
+        <div className="synopsis-header">
+          {type === 'tv' ? (
+            <div className="synopsis-header-left">
+              <div className="synopsis-tabs">
+                <button 
+                  type="button" 
+                  className={`synopsis-tab-btn ${synopsisTab === 'episode' ? 'active' : ''}`}
+                  onClick={() => { setSynopsisTab('episode'); setIsOverviewExpanded(false); }}
+                >
+                  Episode {episode}
+                </button>
+                {details?.overview && (
+                  <button 
+                    type="button" 
+                    className={`synopsis-tab-btn ${synopsisTab === 'series' ? 'active' : ''}`}
+                    onClick={() => { setSynopsisTab('series'); setIsOverviewExpanded(false); }}
+                  >
+                    About Series
+                  </button>
+                )}
+              </div>
+              {synopsisTab === 'episode' && currentEp?.name && (
+                <div className="synopsis-ep-title-wrap">
+                  <span className="synopsis-ep-num">S{season} E{episode}</span>
+                  <span className="synopsis-ep-dot">•</span>
+                  <h3 className="synopsis-ep-name">{currentEp.name}</h3>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="synopsis-header-left">
+              <span className="synopsis-movie-badge">Synopsis</span>
+              {details?.tagline && (
+                <p className="synopsis-tagline">"{details.tagline}"</p>
+              )}
+            </div>
+          )}
+
+          <div className="synopsis-header-right">
+            {type === 'tv' && synopsisTab === 'episode' ? (
+              <div className="synopsis-ep-meta">
+                {currentEp?.runtime && <span>{currentEp.runtime}m</span>}
+                {currentEp?.air_date && (
+                  <span>
+                    {new Date(currentEp.air_date).toLocaleDateString(undefined, { 
+                      month: 'short', 
+                      day: 'numeric', 
+                      year: 'numeric' 
+                    })}
+                  </span>
+                )}
+              </div>
+            ) : (
+              details?.release_date && (
+                <div className="synopsis-ep-meta">
+                  <span>
+                    {new Date(details.release_date).toLocaleDateString(undefined, { 
+                      month: 'short', 
+                      day: 'numeric', 
+                      year: 'numeric' 
+                    })}
+                  </span>
+                </div>
+              )
+            )}
+          </div>
+        </div>
+
+        <div className="synopsis-body">
+          <p className={`synopsis-text ${isOverviewExpanded ? 'expanded' : 'clamped'}`}>
+            {activeOverviewText || (type === 'tv' ? "No description available for this episode." : "No overview available for this movie.")}
+          </p>
+          {activeOverviewText && activeOverviewText.length > 200 && (
+            <button 
+              className="synopsis-expand-btn"
+              onClick={() => setIsOverviewExpanded(prev => !prev)}
+              type="button"
+            >
+              {isOverviewExpanded ? 'Show less' : 'Read more'}
+            </button>
+          )}
+        </div>
+
+        {(castMembers || director || creator || (details?.genres && details.genres.length > 0)) && (
+          <div className="synopsis-meta-section">
+            {castMembers && (
+              <div className="synopsis-meta-row">
+                <span className="synopsis-meta-label">Starring:</span>
+                <span className="synopsis-meta-value">{castMembers}</span>
+              </div>
+            )}
+            {(director || creator) && (
+              <div className="synopsis-meta-row">
+                <span className="synopsis-meta-label">{type === 'tv' ? 'Created by:' : 'Directed by:'}</span>
+                <span className="synopsis-meta-value">{creator || director}</span>
+              </div>
+            )}
+            {details?.genres && details.genres.length > 0 && (
+              <div className="synopsis-meta-row">
+                <span className="synopsis-meta-label">Genres:</span>
+                <div className="synopsis-genres-wrap">
+                  {details.genres.map(g => (
+                    <span key={g.id} className="synopsis-genre-tag">{g.name}</span>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
 
       {type === 'tv' && (
         <div className="tv-controls glass-panel">
