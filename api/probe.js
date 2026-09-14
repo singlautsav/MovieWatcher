@@ -3,10 +3,15 @@ export default async function handler(req, res) {
   if (!url) return res.status(400).json({ error: 'URL required' });
   
   try {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 5000);
+    
     const response = await fetch(url, {
       method: 'GET',
-      headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' },
+      headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' },
+      signal: controller.signal
     });
+    clearTimeout(timeoutId);
     
     if (!response.ok || response.url.includes('404') || response.url.includes('error')) {
       return res.status(200).json({ ok: false });
@@ -14,17 +19,16 @@ export default async function handler(req, res) {
 
     const html = await response.text();
     const lowerHtml = html.toLowerCase();
-    const isBlank = (url.includes('vidsrc') || url.includes('2embed') || url.includes('embed.su')) && !lowerHtml.includes('<iframe');
     let isSoft404 = lowerHtml.includes('this page could not be found') || 
                       lowerHtml.includes('video not found') || 
                       lowerHtml.includes('file was deleted') ||
                       lowerHtml.includes('404 not found') ||
                       lowerHtml.includes('movie not found') ||
                       lowerHtml.includes('redirecting...') ||
-                      html.includes('"title":"$undefined"') ||
-                      isBlank;
+                      lowerHtml.includes('just a moment...') ||
+                      html.includes('"title":"$undefined"');
 
-    // Vidsrc wrapper deep-check
+    // Vidsrc wrapper deep-check (if it wraps an external sub-frame)
     if (!isSoft404 && url.includes('vidsrc') && lowerHtml.includes('<iframe')) {
         const iframeMatch = html.match(/<iframe[^>]+src="([^"]+)"/i);
         if (iframeMatch && iframeMatch[1]) {

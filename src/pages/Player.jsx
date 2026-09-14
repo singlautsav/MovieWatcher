@@ -434,7 +434,7 @@ const Player = () => {
         {workingProviders.length === 0 ? (
           <div style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', background: '#000', color: 'var(--text-muted)' }}>
             <h2>No Streams Available</h2>
-            <p style={{ marginTop: '1rem' }}>We scanned 37 servers, but this media is not available yet.</p>
+            <p style={{ marginTop: '1rem' }}>We scanned {STREAM_PROVIDERS.length} servers, but this media is not available yet.</p>
           </div>
         ) : (
           <iframe 

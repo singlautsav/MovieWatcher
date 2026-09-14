@@ -18,62 +18,29 @@ export const STREAM_PROVIDERS = [
   { 
     name: 'Server 3', 
     reqImdb: false, 
-    isWrapper: true,
+    isWrapper: false,
     getUrl: (type, tmdb, imdb, s, e) => type === 'movie' 
-      ? `https://vidsrc.to/embed/movie/${tmdb}` 
-      : `https://vidsrc.to/embed/tv/${tmdb}/${s}/${e}` 
+      ? `https://vidsrc.su/embed/movie/${tmdb}` 
+      : `https://vidsrc.su/embed/tv/${tmdb}/${s}/${e}` 
   },
   { 
     name: 'Server 4', 
-    reqImdb: true, 
-    isWrapper: true,
-    getUrl: (type, tmdb, imdb, s, e) => type === 'movie' 
-      ? `https://vidsrc.me/embed/${imdb}/` 
-      : `https://vidsrc.me/embed/${imdb}/${s}-${e}/` 
-  },
-  { 
-    name: 'Server 5', 
     reqImdb: false, 
-    isWrapper: true,
+    isWrapper: false,
     getUrl: (type, tmdb, imdb, s, e) => type === 'movie' 
       ? `https://vidsrc.pm/embed/movie/${tmdb}` 
       : `https://vidsrc.pm/embed/tv/${tmdb}/${s}/${e}` 
   },
   { 
-    name: 'Server 6', 
-    reqImdb: false, 
-    isWrapper: true,
-    getUrl: (type, tmdb, imdb, s, e) => type === 'movie' 
-      ? `https://vidsrc.cc/v2/embed/movie/${tmdb}` 
-      : `https://vidsrc.cc/v2/embed/tv/${tmdb}/${s}/${e}` 
-  },
-  { 
-    name: 'Server 7', 
-    reqImdb: false, 
-    isWrapper: true,
-    getUrl: (type, tmdb, imdb, s, e) => type === 'movie' 
-      ? `https://vidsrc.icu/embed/movie/${tmdb}` 
-      : `https://vidsrc.icu/embed/tv/${tmdb}/${s}/${e}` 
-  },
-  { 
-    name: 'Server 8', 
-    reqImdb: false, 
-    isWrapper: true,
-    getUrl: (type, tmdb, imdb, s, e) => type === 'movie' 
-      ? `https://vidsrc.rip/embed/movie/${tmdb}` 
-      : `https://vidsrc.rip/embed/tv/${tmdb}/${s}/${e}` 
-  },
-  { 
-    name: 'Server 9', 
+    name: 'Server 5', 
     reqImdb: false, 
     isWrapper: false,
     getUrl: (type, tmdb, imdb, s, e) => type === 'movie' 
       ? `https://vidlink.pro/movie/${tmdb}` 
       : `https://vidlink.pro/tv/${tmdb}/${s}/${e}` 
   },
-
   { 
-    name: 'Server 10', 
+    name: 'Server 6', 
     reqImdb: false, 
     isWrapper: false,
     getUrl: (type, tmdb, imdb, s, e) => type === 'movie' 
@@ -81,47 +48,47 @@ export const STREAM_PROVIDERS = [
       : `https://autoembed.co/tv/tmdb/${tmdb}-${s}-${e}` 
   },
   { 
+    name: 'Server 7', 
+    reqImdb: false, 
+    isWrapper: false,
+    getUrl: (type, tmdb, imdb, s, e) => type === 'movie' 
+      ? `https://smashystream.top/embed/movie/${tmdb}` 
+      : `https://smashystream.top/embed/tv/${tmdb}/${s}/${e}` 
+  },
+  { 
+    name: 'Server 8', 
+    reqImdb: false, 
+    isWrapper: false,
+    getUrl: (type, tmdb, imdb, s, e) => type === 'movie' 
+      ? `https://anyembed.xyz/movie/${tmdb}` 
+      : `https://anyembed.xyz/tv/${tmdb}/${s}/${e}` 
+  },
+  { 
+    name: 'Server 9', 
+    reqImdb: false, 
+    isWrapper: false,
+    getUrl: (type, tmdb, imdb, s, e) => type === 'movie' 
+      ? `https://vidjoy.pro/embed/movie/${tmdb}` 
+      : `https://vidjoy.pro/embed/tv/${tmdb}/${s}/${e}` 
+  },
+  { 
+    name: 'Server 10', 
+    reqImdb: false, 
+    isWrapper: false,
+    getUrl: (type, tmdb, imdb, s, e) => type === 'movie' 
+      ? `https://www.2embed.skin/embed/${tmdb}` 
+      : `https://www.2embed.skin/embedtv/${tmdb}&s=${s}&e=${e}` 
+  },
+  { 
     name: 'Server 11', 
     reqImdb: false, 
-    isWrapper: true,
+    isWrapper: false,
     getUrl: (type, tmdb, imdb, s, e) => type === 'movie' 
-      ? `https://embed.su/embed/movie/${tmdb}` 
-      : `https://embed.su/embed/tv/${tmdb}/${s}/${e}` 
+      ? `https://cinescratch.com/movie/${tmdb}` 
+      : `https://cinescratch.com/tv/${tmdb}/${s}/${e}` 
   },
   { 
     name: 'Server 12', 
-    reqImdb: false, 
-    isWrapper: false,
-    getUrl: (type, tmdb, imdb, s, e) => type === 'movie' 
-      ? `https://multiembed.mov/?video_id=${tmdb}&tmdb=1` 
-      : `https://multiembed.mov/?video_id=${tmdb}&tmdb=1&s=${s}&e=${e}` 
-  },
-  { 
-    name: 'Server 13', 
-    reqImdb: false, 
-    isWrapper: false,
-    getUrl: (type, tmdb, imdb, s, e) => type === 'movie' 
-      ? `https://moviesapi.to/movie/${tmdb}` 
-      : `https://moviesapi.to/tv/${tmdb}-${s}-${e}` 
-  },
-  { 
-    name: 'Server 14', 
-    reqImdb: false, 
-    isWrapper: false,
-    getUrl: (type, tmdb, imdb, s, e) => type === 'movie' 
-      ? `https://moviesapi.club/movie/${tmdb}` 
-      : `https://moviesapi.club/tv/${tmdb}-${s}-${e}` 
-  },
-  { 
-    name: 'Server 15', 
-    reqImdb: false, 
-    isWrapper: false,
-    getUrl: (type, tmdb, imdb, s, e) => type === 'movie' 
-      ? `https://player.smashy.stream/movie/${tmdb}` 
-      : `https://player.smashy.stream/tv/${tmdb}?s=${s}&e=${e}` 
-  },
-  { 
-    name: 'Server 16', 
     reqImdb: false, 
     isWrapper: false,
     getUrl: (type, tmdb, imdb, s, e) => type === 'movie' 
@@ -129,39 +96,7 @@ export const STREAM_PROVIDERS = [
       : `https://nontongo.win/embed/tv/${tmdb}/${s}/${e}` 
   },
   { 
-    name: 'Server 17', 
-    reqImdb: false, 
-    isWrapper: false,
-    getUrl: (type, tmdb, imdb, s, e) => type === 'movie' 
-      ? `https://vidcore.org/embed/movie/${tmdb}` 
-      : `https://vidcore.org/embed/tv/${tmdb}/${s}/${e}` 
-  },
-  { 
-    name: 'Server 18', 
-    reqImdb: false, 
-    isWrapper: false,
-    getUrl: (type, tmdb, imdb, s, e) => type === 'movie' 
-      ? `https://databasegdriveplayer.co/player.php?type=movie&tmdb=${tmdb}` 
-      : `https://databasegdriveplayer.co/player.php?type=series&tmdb=${tmdb}&season=${s}&episode=${e}` 
-  },
-  { 
-    name: 'Server 19', 
-    reqImdb: true, 
-    isWrapper: false,
-    getUrl: (type, tmdb, imdb, s, e) => type === 'movie' 
-      ? `https://2embed.ru/embed/imdb/movie?id=${imdb}` 
-      : `https://2embed.ru/embed/imdb/series?id=${imdb}&season=${s}&episode=${e}` 
-  },
-  { 
-    name: 'Server 20', 
-    reqImdb: false, 
-    isWrapper: false,
-    getUrl: (type, tmdb, imdb, s, e) => type === 'movie' 
-      ? `https://vidsync.xyz/embed/movie/${tmdb}?autoPlay=false&theme=e50914` 
-      : `https://vidsync.xyz/embed/tv/${tmdb}/${s}/${e}?autoPlay=false&theme=e50914` 
-  },
-  { 
-    name: 'Server 21', 
+    name: 'Server 13', 
     reqImdb: false, 
     isWrapper: false,
     getUrl: (type, tmdb, imdb, s, e) => type === 'movie' 
@@ -169,7 +104,7 @@ export const STREAM_PROVIDERS = [
       : `https://www.vidking.net/embed/tv/${tmdb}/${s}/${e}?autoPlay=false` 
   },
   { 
-    name: 'Server 22', 
+    name: 'Server 14', 
     reqImdb: false, 
     isWrapper: false,
     getUrl: (type, tmdb, imdb, s, e) => type === 'movie' 
@@ -177,7 +112,7 @@ export const STREAM_PROVIDERS = [
       : `https://111movies.net/tv/${tmdb}/${s}/${e}` 
   },
   { 
-    name: 'Server 23', 
+    name: 'Server 15', 
     reqImdb: false, 
     isWrapper: false,
     getUrl: (type, tmdb, imdb, s, e) => type === 'movie' 
@@ -185,7 +120,7 @@ export const STREAM_PROVIDERS = [
       : `https://airflix1.com/embed/tv/${tmdb}/${s}/${e}` 
   },
   { 
-    name: 'Server 24', 
+    name: 'Server 16', 
     reqImdb: false, 
     isWrapper: false,
     getUrl: (type, tmdb, imdb, s, e) => type === 'movie' 
@@ -193,15 +128,7 @@ export const STREAM_PROVIDERS = [
       : `https://hexa.su/watch/tv/${tmdb}/${s}/${e}` 
   },
   { 
-    name: 'Server 25', 
-    reqImdb: false, 
-    isWrapper: false,
-    getUrl: (type, tmdb, imdb, s, e) => type === 'movie' 
-      ? `https://mappletv.uk/watch/movie/${tmdb}` 
-      : `https://mappletv.uk/watch/tv/${tmdb}/${s}/${e}` 
-  },
-  { 
-    name: 'Server 26', 
+    name: 'Server 17', 
     reqImdb: false, 
     isWrapper: false,
     getUrl: (type, tmdb, imdb, s, e) => type === 'movie' 
@@ -209,7 +136,7 @@ export const STREAM_PROVIDERS = [
       : `https://peachify.top/embed/tv/${tmdb}/${s}/${e}` 
   },
   { 
-    name: 'Server 27', 
+    name: 'Server 18', 
     reqImdb: false, 
     isWrapper: false,
     getUrl: (type, tmdb, imdb, s, e) => type === 'movie' 
@@ -217,63 +144,7 @@ export const STREAM_PROVIDERS = [
       : `https://player.videasy.net/tv/${tmdb}/${s}/${e}` 
   },
   { 
-    name: 'Server 28', 
-    reqImdb: false, 
-    isWrapper: false,
-    getUrl: (type, tmdb, imdb, s, e) => type === 'movie' 
-      ? `https://player.vidzee.wtf/embed/movie/${tmdb}` 
-      : `https://player.vidzee.wtf/embed/tv/${tmdb}/${s}/${e}` 
-  },
-  { 
-    name: 'Server 29', 
-    reqImdb: false, 
-    isWrapper: false,
-    getUrl: (type, tmdb, imdb, s, e) => type === 'movie' 
-      ? `https://rivestream.org/embed?type=movie&id=${tmdb}` 
-      : `https://rivestream.org/embed?type=tv&id=${tmdb}&season=${s}&episode=${e}` 
-  },
-  { 
-    name: 'Server 30', 
-    reqImdb: false, 
-    isWrapper: false,
-    getUrl: (type, tmdb, imdb, s, e) => type === 'movie' 
-      ? `https://vidlux.xyz/embed/movie/${tmdb}` 
-      : `https://vidlux.xyz/embed/tv/${tmdb}/${s}/${e}` 
-  },
-  { 
-    name: 'Server 31', 
-    reqImdb: false, 
-    isWrapper: false,
-    getUrl: (type, tmdb, imdb, s, e) => type === 'movie' 
-      ? `https://vidora.su/movie/${tmdb}` 
-      : `https://vidora.su/tv/${tmdb}/${s}/${e}` 
-  },
-  { 
-    name: 'Server 32', 
-    reqImdb: false, 
-    isWrapper: false,
-    getUrl: (type, tmdb, imdb, s, e) => type === 'movie' 
-      ? `https://vidrock.ru/movie/${tmdb}` 
-      : `https://vidrock.ru/tv/${tmdb}/${s}/${e}` 
-  },
-  { 
-    name: 'Server 33', 
-    reqImdb: false, 
-    isWrapper: false,
-    getUrl: (type, tmdb, imdb, s, e) => type === 'movie' 
-      ? `https://www.fmovies.gd/watch/movie/${tmdb}` 
-      : `https://www.fmovies.gd/watch/tv/${tmdb}/${s}/${e}` 
-  },
-  { 
-    name: 'Server 34', 
-    reqImdb: false, 
-    isWrapper: false,
-    getUrl: (type, tmdb, imdb, s, e) => type === 'movie' 
-      ? `https://cinemaos.tech/player/${tmdb}` 
-      : `https://cinemaos.tech/player/tv/${tmdb}/${s}/${e}` 
-  },
-  { 
-    name: 'Server 35', 
+    name: 'Server 19', 
     reqImdb: false, 
     isWrapper: false,
     getUrl: (type, tmdb, imdb, s, e) => type === 'movie' 
