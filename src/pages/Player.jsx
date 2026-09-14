@@ -551,7 +551,6 @@ const Player = () => {
               src={iframeSrc} 
               allowFullScreen 
               allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-              sandbox="allow-forms allow-scripts allow-same-origin allow-presentation allow-pointer-lock allow-popups allow-popups-to-escape-sandbox"
               referrerPolicy="origin"
               title="Video Player"
               loading="eager"
