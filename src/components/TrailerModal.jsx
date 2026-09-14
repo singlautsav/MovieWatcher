@@ -1,0 +1,66 @@
+import { useEffect } from 'react';
+import { createPortal } from 'react-dom';
+import { X, Film } from 'lucide-react';
+
+const TrailerModal = ({ isOpen, onClose, title, videoKey }) => {
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') onClose();
+    };
+
+    document.body.style.overflow = 'hidden';
+    window.addEventListener('keydown', handleKeyDown);
+
+    return () => {
+      document.body.style.overflow = '';
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isOpen, onClose]);
+
+  if (!isOpen) return null;
+
+  return createPortal(
+    <div className="trailer-modal-overlay" onClick={onClose} role="dialog" aria-modal="true">
+      <div className="trailer-modal-container glass-panel" onClick={(e) => e.stopPropagation()}>
+        <div className="trailer-modal-header">
+          <div className="trailer-modal-title-group">
+            <Film size={18} className="trailer-modal-icon" />
+            <h3 className="trailer-modal-title">
+              {title ? `${title} — Official Trailer` : 'Official Trailer'}
+            </h3>
+          </div>
+          <button 
+            type="button" 
+            className="trailer-modal-close-btn" 
+            onClick={onClose}
+            aria-label="Close Trailer"
+          >
+            <X size={20} />
+          </button>
+        </div>
+
+        <div className="trailer-video-wrapper">
+          {videoKey ? (
+            <iframe
+              src={`https://www.youtube-nocookie.com/embed/${videoKey}?autoplay=1&rel=0&modestbranding=1`}
+              title={`${title} Official Trailer`}
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+              allowFullScreen
+              className="trailer-iframe"
+            />
+          ) : (
+            <div className="trailer-empty-state">
+              <Film size={48} className="trailer-empty-icon" />
+              <p>No official trailer available for this title.</p>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>,
+    document.body
+  );
+};
+
+export default TrailerModal;

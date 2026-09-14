@@ -24,6 +24,7 @@ export const fetchFromTMDB = async (endpoint, params = {}) => {
 export const getTrending = (type = 'all', time = 'day') => fetchFromTMDB(`/trending/${type}/${time}`);
 export const getPopular = (type = 'movie') => fetchFromTMDB(`/${type}/popular`);
 export const getDetails = (type, id) => fetchFromTMDB(`/${type}/${id}`, { append_to_response: 'videos,credits,similar,external_ids,watch/providers' });
+export const getVideos = (type, id) => fetchFromTMDB(`/${type}/${id}/videos`);
 export const searchContent = (query, page = 1) => fetchFromTMDB(`/search/multi`, { query, page });
 export const getSeasonDetails = (seriesId, seasonNumber) => fetchFromTMDB(`/tv/${seriesId}/season/${seasonNumber}`);
 export const discoverContent = (type, params = {}) => fetchFromTMDB(`/discover/${type}`, params);

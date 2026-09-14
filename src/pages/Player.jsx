@@ -2,18 +2,29 @@ import { useEffect, useState, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useParams } from 'react-router-dom';
 import { getDetails, getSeasonDetails } from '../services/tmdb';
-import { ChevronDown, Plus, Check, Star, Server, X, CheckCircle2, Play, SkipForward } from 'lucide-react';
+import { ChevronDown, Plus, Check, Star, Server, X, CheckCircle2, Play, SkipForward, Film, Tv, Maximize2, Share2 } from 'lucide-react';
 import { useUser } from '../context/UserContext';
 import MovieCard from '../components/MovieCard';
+import TrailerModal from '../components/TrailerModal';
+import ShareModal from '../components/ShareModal';
 
 import { STREAM_PROVIDERS } from '../services/providers';
 
 const useIsMobile = () => {
-  const [isMobile, setIsMobile] = useState(window.innerWidth <= 600);
+  const [isMobile, setIsMobile] = useState(typeof window !== 'undefined' ? window.innerWidth <= 600 : false);
   useEffect(() => {
-    const handler = () => setIsMobile(window.innerWidth <= 600);
+    let timeoutId = null;
+    const handler = () => {
+      clearTimeout(timeoutId);
+      timeoutId = setTimeout(() => {
+        setIsMobile(window.innerWidth <= 600);
+      }, 100);
+    };
     window.addEventListener('resize', handler);
-    return () => window.removeEventListener('resize', handler);
+    return () => {
+      clearTimeout(timeoutId);
+      window.removeEventListener('resize', handler);
+    };
   }, []);
   return isMobile;
 };
@@ -34,9 +45,6 @@ const Player = () => {
   const [episode, setEpisode] = useState(1);
   const [seasonData, setSeasonData] = useState(null);
   
-  const [workingProviders, setWorkingProviders] = useState([]);
-  const [probing, setProbing] = useState(true);
-
   const { markWatched, getWatchedProgress } = useUser();
   const progress = getWatchedProgress(id);
 
@@ -44,6 +52,77 @@ const Player = () => {
   const dropdownRef = useRef(null);
   const [isOverviewExpanded, setIsOverviewExpanded] = useState(false);
   const [synopsisTab, setSynopsisTab] = useState('episode');
+
+  // Cinema Player features: Trailer, Theater mode, Sticky Mini-player, Share modal
+  const [trailerModalOpen, setTrailerModalOpen] = useState(false);
+  const [shareModalOpen, setShareModalOpen] = useState(false);
+  const [theaterMode, setTheaterMode] = useState(false);
+  const [isMiniPlayer, setIsMiniPlayer] = useState(false);
+  const [miniDismissed, setMiniDismissed] = useState(false);
+  const videoContainerRef = useRef(null);
+  const isMiniPlayerRef = useRef(false);
+  const miniDismissedRef = useRef(false);
+
+  useEffect(() => {
+    isMiniPlayerRef.current = isMiniPlayer;
+  }, [isMiniPlayer]);
+
+  useEffect(() => {
+    miniDismissedRef.current = miniDismissed;
+  }, [miniDismissed]);
+
+  // Exit theater mode on Escape key
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape' && theaterMode) {
+        setTheaterMode(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [theaterMode]);
+
+  // High-performance, hysteresis-protected Sticky Mini-Player scroll handler
+  // Eliminates layout thrashing and prevents browser freeze/unresponsiveness
+  useEffect(() => {
+    let ticking = false;
+
+    const handleScroll = () => {
+      if (!ticking) {
+        window.requestAnimationFrame(() => {
+          const scrollY = window.scrollY || window.pageYOffset;
+          // Only trigger mini-player after scrolling well past the video (> 480px)
+          if (scrollY > 480) {
+            if (!isMiniPlayerRef.current && !miniDismissedRef.current) {
+              isMiniPlayerRef.current = true;
+              setIsMiniPlayer(true);
+            }
+          } else if (scrollY < 220) {
+            // Only deactivate mini-player when scrolling back near top (< 220px)
+            if (isMiniPlayerRef.current) {
+              isMiniPlayerRef.current = false;
+              setIsMiniPlayer(false);
+            }
+            if (miniDismissedRef.current) {
+              miniDismissedRef.current = false;
+              setMiniDismissed(false);
+            }
+          }
+          ticking = false;
+        });
+        ticking = true;
+      }
+    };
+
+    window.addEventListener('scroll', handleScroll, { passive: true });
+    return () => window.removeEventListener('scroll', handleScroll);
+  }, []);
+
+  const scrollToPlayer = () => {
+    setIsMiniPlayer(false);
+    isMiniPlayerRef.current = false;
+    videoContainerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
 
   useEffect(() => {
     setIsOverviewExpanded(false);
@@ -92,18 +171,6 @@ const Player = () => {
     };
   }, [serverDropdownOpen, isMobile]);
 
-  useEffect(() => {
-    // Debugging: Listen for any cross-origin messages from the iframe!
-    const handleMessage = (event) => {
-      // Some providers might send messages like { type: 'timeupdate', currentTime: 120 }
-      // We log them all to reverse-engineer their undocumented APIs.
-      if (event.data) {
-        console.log('IFRAME MESSAGE:', event.origin, event.data);
-      }
-    };
-    window.addEventListener('message', handleMessage);
-    return () => window.removeEventListener('message', handleMessage);
-  }, []);
 
   useEffect(() => {
     getDetails(type, id).then(data => {
@@ -121,76 +188,24 @@ const Player = () => {
     }
   }, [type, id, season, details]);
 
-  useEffect(() => {
-    if (!details) return;
-    
-    const imdbId = details.imdb_id || details.external_ids?.imdb_id;
-    const available = STREAM_PROVIDERS.filter(p => !p.reqImdb || imdbId);
-    
-    // Auto Probe Servers
-    setProbing(true);
-    setWorkingProviders([]);
-    
-    const probeServers = async () => {
-      let foundFirst = false;
-      const CHUNK_SIZE = 5;
-      
-      for (let i = 0; i < available.length; i += CHUNK_SIZE) {
-        const chunk = available.slice(i, i + CHUNK_SIZE);
-        await Promise.all(chunk.map(async (provider) => {
-          const testUrl = provider.getUrl(type, id, imdbId, season, episode);
-          try {
-            const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 8000);
-            
-            const res = await fetch(`/api/probe?url=${encodeURIComponent(testUrl)}`, { 
-              signal: controller.signal 
-            });
-            clearTimeout(timeoutId);
-            
-            const data = await res.json();
-            if (data.ok) {
-              setWorkingProviders(prev => {
-                const newArr = [...prev, provider];
-                return available.filter(p => newArr.includes(p));
-              });
-              
-              if (!foundFirst) {
-                foundFirst = true;
-                setProbing(false); // Unblock the UI instantly!
-              }
-            }
-          } catch (err) {
-            // Probe failed or timed out
-          }
-        }));
-      }
-      
-      if (!foundFirst) {
-        setProbing(false);
-      }
-    };
-    
-    probeServers();
-  }, [details, type, id, season, episode]);
-
   // Automatically save to "Continue Watching" history when media loads
   useEffect(() => {
-    if (details && !probing) {
+    if (details) {
       markWatched(details, type, season, episode);
     }
-  }, [details, type, season, episode, probing]);
+  }, [details, type, season, episode]);
 
-  if (!details || probing) {
+  if (!details) {
     return (
       <div className="player-page page-enter" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: '60vh' }}>
         <div className="loading-spinner" />
-        <p style={{ color: 'var(--text-muted)', marginTop: '1rem', fontSize: '0.95rem' }}>Auto-Probing Streaming Servers...</p>
+        <p style={{ color: 'var(--text-muted)', marginTop: '1rem', fontSize: '0.95rem' }}>Loading Media Details...</p>
       </div>
     );
   }
 
   const imdbId = details.imdb_id || details.external_ids?.imdb_id;
+  const workingProviders = STREAM_PROVIDERS.filter(p => !p.reqImdb || imdbId);
   const currentProvider = (selectedServerName && workingProviders.find(p => p.name === selectedServerName)) || workingProviders[0];
   const iframeSrc = currentProvider ? currentProvider.getUrl(type, id, imdbId, season, episode) : '';
 
@@ -234,8 +249,22 @@ const Player = () => {
     ? (synopsisTab === 'episode' ? (currentEp?.overview || details?.overview) : details?.overview)
     : details?.overview;
 
+  const trailerVideo = details?.videos?.results?.find(
+    v => v.site === 'YouTube' && v.type === 'Trailer'
+  ) || details?.videos?.results?.find(
+    v => v.site === 'YouTube'
+  );
+  const trailerKey = trailerVideo?.key || null;
+
   return (
-    <div className="player-page page-enter">
+    <div className={`player-page page-enter ${theaterMode ? 'theater-active' : ''}`}>
+      {theaterMode && (
+        <div 
+          className="theater-backdrop" 
+          onClick={() => setTheaterMode(false)}
+          title="Click to Exit Theater Mode"
+        />
+      )}
       {/* 2-Row Player Header: Row 1 Title & Server, Row 2 Badges */}
       <div className="player-header glass-panel">
         {/* ROW 1: Title on Left, Server Dropdown on Right */}
@@ -395,68 +424,140 @@ const Player = () => {
           </div>
         </div>
 
-        {/* ROW 2: Metadata Badges */}
+        {/* ROW 2: Metadata Badges on Left, Action Pills on Right */}
         <div className="player-meta-badges">
-          {type === 'tv' ? (
-            <>
-              <span className="player-badge tv-ep-badge">S{season} : E{episode}</span>
-              {currentEp?.name && (
-                <span className="player-ep-title" title={currentEp.name}>
-                  {currentEp.name}
-                </span>
-              )}
-              {ratingStr && (
-                <span className="player-rating-badge">
-                  <Star size={11} fill="#eab308" color="#eab308" />
-                  {ratingStr}
-                </span>
-              )}
-            </>
-          ) : (
-            <>
-              {releaseYear && <span className="player-meta-item">{releaseYear}</span>}
-              {runtimeStr && (
-                <>
-                  <span className="meta-sep">•</span>
-                  <span className="player-meta-item">{runtimeStr}</span>
-                </>
-              )}
-              {ratingStr && (
-                <>
-                  <span className="meta-sep">•</span>
+          <div className="player-meta-left">
+            {type === 'tv' ? (
+              <>
+                <span className="player-badge tv-ep-badge">S{season} : E{episode}</span>
+                {currentEp?.name && (
+                  <span className="player-ep-title" title={currentEp.name}>
+                    {currentEp.name}
+                  </span>
+                )}
+                {ratingStr && (
                   <span className="player-rating-badge">
                     <Star size={11} fill="#eab308" color="#eab308" />
                     {ratingStr}
                   </span>
-                </>
-              )}
-              {genresStr && (
-                <>
-                  <span className="meta-sep">•</span>
-                  <span className="player-meta-genre">{genresStr}</span>
-                </>
-              )}
-            </>
-          )}
+                )}
+              </>
+            ) : (
+              <>
+                {releaseYear && <span className="player-meta-item">{releaseYear}</span>}
+                {runtimeStr && (
+                  <>
+                    <span className="meta-sep">•</span>
+                    <span className="player-meta-item">{runtimeStr}</span>
+                  </>
+                )}
+                {ratingStr && (
+                  <>
+                    <span className="meta-sep">•</span>
+                    <span className="player-rating-badge">
+                      <Star size={11} fill="#eab308" color="#eab308" />
+                      {ratingStr}
+                    </span>
+                  </>
+                )}
+                {genresStr && (
+                  <>
+                    <span className="meta-sep">•</span>
+                    <span className="player-meta-genre">{genresStr}</span>
+                  </>
+                )}
+              </>
+            )}
+          </div>
+
+          <div className="player-actions-toolbar">
+            {trailerKey && (
+              <button 
+                type="button" 
+                className="player-tool-pill" 
+                onClick={() => setTrailerModalOpen(true)}
+                title="Watch Official HD Trailer"
+              >
+                <Film size={13} />
+                <span>Trailer</span>
+              </button>
+            )}
+            <button 
+              type="button" 
+              className={`player-tool-pill ${theaterMode ? 'active' : ''}`}
+              onClick={() => setTheaterMode(prev => !prev)}
+              title={theaterMode ? 'Exit Theater Mode (Esc)' : 'Cinematic Theater Mode'}
+            >
+              <Tv size={13} />
+              <span>{theaterMode ? 'Cinema On' : 'Theater'}</span>
+            </button>
+            <button 
+              type="button" 
+              className="player-tool-pill" 
+              onClick={() => setShareModalOpen(true)}
+              title="Share & Mobile QR Code"
+            >
+              <Share2 size={13} />
+              <span>Share</span>
+            </button>
+          </div>
         </div>
       </div>
 
-      <div className="video-container glass-panel">
-        {workingProviders.length === 0 ? (
-          <div style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', background: '#000', color: 'var(--text-muted)' }}>
-            <h2>No Streams Available</h2>
-            <p style={{ marginTop: '1rem' }}>We scanned {STREAM_PROVIDERS.length} servers, but this media is not available yet.</p>
-          </div>
-        ) : (
-          <iframe 
-            key={currentProvider?.name || 'player-stream'}
-            src={iframeSrc} 
-            allowFullScreen 
-            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-            referrerPolicy="origin"
-            title="Video Player"
-          ></iframe>
-        )}
+      {/* Video Container with Sticky Mini-Player & Theater Mode */}
+      <div 
+        ref={videoContainerRef} 
+        className={`video-container-wrapper ${isMiniPlayer ? 'mini-active' : ''} ${theaterMode ? 'theater-player' : ''}`}
+      >
+        {isMiniPlayer && <div className="video-container-spacer" />}
+        
+        <div className={`video-container glass-panel ${isMiniPlayer ? 'sticky-mini-player' : ''}`}>
+          {isMiniPlayer && (
+            <div className="mini-player-topbar">
+              <span className="mini-player-title" title={details.title || details.name}>
+                {details.title || details.name} {type === 'tv' ? `• S${season} E${episode}` : ''}
+              </span>
+              <div className="mini-player-actions">
+                <button 
+                  type="button" 
+                  onClick={scrollToPlayer} 
+                  title="Expand to Full View" 
+                  className="mini-player-btn"
+                  aria-label="Expand Player"
+                >
+                  <Maximize2 size={13} />
+                </button>
+                <button 
+                  type="button" 
+                  onClick={() => { setIsMiniPlayer(false); setMiniDismissed(true); }} 
+                  title="Close Mini Player" 
+                  className="mini-player-btn close"
+                  aria-label="Close Mini Player"
+                >
+                  <X size={13} />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {workingProviders.length === 0 ? (
+            <div style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', background: '#000', color: 'var(--text-muted)' }}>
+              <h2>No Streams Available</h2>
+              <p style={{ marginTop: '1rem' }}>We scanned {STREAM_PROVIDERS.length} servers, but this media is not available yet.</p>
+            </div>
+          ) : (
+            <iframe 
+              key={currentProvider?.name || 'player-stream'}
+              src={iframeSrc} 
+              allowFullScreen 
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+              sandbox="allow-forms allow-scripts allow-same-origin allow-presentation allow-pointer-lock allow-popups allow-popups-to-escape-sandbox"
+              referrerPolicy="origin"
+              title="Video Player"
+              loading="eager"
+            />
+          )}
+        </div>
       </div>
       
       {/* Synopsis / Overview Panel */}
@@ -571,6 +672,44 @@ const Player = () => {
           </div>
         )}
       </div>
+
+      {/* Top Cast Avatar Scroller */}
+      {details?.credits?.cast && details.credits.cast.length > 0 && (
+        <div className="player-cast-panel glass-panel">
+          <div className="player-cast-header">
+            <h3 className="player-cast-title">Top Cast</h3>
+            <span className="player-cast-count">{Math.min(details.credits.cast.length, 16)} Actors</span>
+          </div>
+          <div className="player-cast-scroller">
+            {details.credits.cast.slice(0, 16).map((actor) => (
+              <div key={actor.id} className="player-cast-card">
+                <div className="player-cast-avatar-box">
+                  {actor.profile_path ? (
+                    <img 
+                      src={`https://image.tmdb.org/t/p/w185${actor.profile_path}`}
+                      srcSet={`https://image.tmdb.org/t/p/w185${actor.profile_path} 185w, https://image.tmdb.org/t/p/w300${actor.profile_path} 300w`}
+                      sizes="64px"
+                      alt={actor.name}
+                      loading="lazy"
+                      className="player-cast-avatar-img"
+                    />
+                  ) : (
+                    <div className="player-cast-avatar-empty">
+                      {actor.name ? actor.name.charAt(0) : '?'}
+                    </div>
+                  )}
+                </div>
+                <div className="player-cast-info">
+                  <h4 className="player-cast-name" title={actor.name}>{actor.name}</h4>
+                  <p className="player-cast-role" title={actor.character || 'Cast'}>
+                    {actor.character || 'Cast'}
+                  </p>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {type === 'tv' && (
         <div className="tv-controls glass-panel">
@@ -710,6 +849,21 @@ const Player = () => {
           <SkipForward size={16} /> Next Ep
         </button>
       )}
+
+      {/* Official HD Trailer Modal */}
+      <TrailerModal
+        isOpen={trailerModalOpen}
+        onClose={() => setTrailerModalOpen(false)}
+        title={details?.title || details?.name}
+        videoKey={trailerKey}
+      />
+
+      {/* Share & Mobile QR Code Modal */}
+      <ShareModal
+        isOpen={shareModalOpen}
+        onClose={() => setShareModalOpen(false)}
+        title={details?.title || details?.name}
+      />
     </div>
   );
 };

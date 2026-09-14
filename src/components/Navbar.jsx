@@ -1,12 +1,20 @@
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { useState, useEffect } from 'react';
-import { Film, Tv, Radio, Search } from 'lucide-react';
+import { useState, useEffect, useRef } from 'react';
+import { Film, Tv, Radio, Search as SearchIcon, X, Star } from 'lucide-react';
+import { searchContent } from '../services/tmdb';
 
 const Navbar = () => {
   const location = useLocation();
   const navigate = useNavigate();
   const isActive = (path) => location.pathname === path ? 'active' : '';
   const [show, setShow] = useState(false);
+
+  // Live search states
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [liveQuery, setLiveQuery] = useState('');
+  const [suggestions, setSuggestions] = useState([]);
+  const [loadingSuggestions, setLoadingSuggestions] = useState(false);
+  const searchContainerRef = useRef(null);
 
   useEffect(() => {
     const handleScroll = () => {
@@ -17,11 +25,64 @@ const Navbar = () => {
     return () => window.removeEventListener("scroll", handleScroll);
   }, []);
 
+  // Close live search popover when clicking outside
+  useEffect(() => {
+    const handleClickOutside = (e) => {
+      if (searchContainerRef.current && !searchContainerRef.current.contains(e.target)) {
+        setSearchOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  // Debounced search for live popover
+  useEffect(() => {
+    if (!liveQuery.trim()) {
+      setSuggestions([]);
+      return;
+    }
+
+    const timer = setTimeout(async () => {
+      setLoadingSuggestions(true);
+      try {
+        const data = await searchContent(liveQuery.trim(), 1);
+        if (data?.results) {
+          const filtered = data.results
+            .filter(item => (item.media_type === 'movie' || item.media_type === 'tv') && (item.poster_path || item.backdrop_path))
+            .slice(0, 5);
+          setSuggestions(filtered);
+        }
+      } catch (err) {
+        console.error('Live search error:', err);
+      } finally {
+        setLoadingSuggestions(false);
+      }
+    }, 250);
+
+    return () => clearTimeout(timer);
+  }, [liveQuery]);
+
+  const handleSearchSubmit = (e) => {
+    e.preventDefault();
+    if (liveQuery.trim()) {
+      navigate(`/search?q=${encodeURIComponent(liveQuery.trim())}`);
+      setSearchOpen(false);
+      setLiveQuery('');
+    }
+  };
+
+  const handleSelectSuggestion = (item) => {
+    navigate(`/play/${item.media_type}/${item.id}`);
+    setSearchOpen(false);
+    setLiveQuery('');
+  };
+
   const bottomNavItems = [
     { path: '/movies', icon: Film, label: 'Movie' },
     { path: '/tv', icon: Tv, label: 'TV series' },
     { path: '/live', icon: Radio, label: 'Live TV' },
-    { path: '/search', icon: Search, label: 'Search' },
+    { path: '/search', icon: SearchIcon, label: 'Search' },
   ];
 
   const isBottomActive = (path) => {
@@ -63,11 +124,110 @@ const Navbar = () => {
           <Link to="/live" className={isActive('/live')}>Live TV</Link>
         </div>
 
-        {/* Desktop right side */}
-        <div className="nav-right-desktop" style={{ display: 'flex', alignItems: 'center', gap: '1.5rem' }}>
-          <Link to="/search" style={{ display: 'flex', alignItems: 'center' }}>
-            <Search size={24} color="white" />
-          </Link>
+        {/* Desktop right side: Instant Live Search Popover */}
+        <div className="nav-right-desktop" style={{ display: 'flex', alignItems: 'center', gap: '1.25rem' }}>
+          <div className="live-search-container" ref={searchContainerRef}>
+            <form onSubmit={handleSearchSubmit} className="live-search-input-wrapper">
+              <SearchIcon size={18} color="var(--text-muted)" style={{ flexShrink: 0 }} />
+              <input 
+                type="text" 
+                placeholder="Search movies, TV..." 
+                value={liveQuery}
+                onChange={(e) => {
+                  setLiveQuery(e.target.value);
+                  setSearchOpen(true);
+                }}
+                onFocus={() => setSearchOpen(true)}
+                className="live-search-input"
+              />
+              {liveQuery && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLiveQuery('');
+                    setSuggestions([]);
+                  }}
+                  style={{
+                    background: 'transparent',
+                    border: 'none',
+                    color: 'var(--text-muted)',
+                    cursor: 'pointer',
+                    padding: '2px',
+                    display: 'flex',
+                    alignItems: 'center'
+                  }}
+                >
+                  <X size={14} />
+                </button>
+              )}
+            </form>
+
+            {/* Live Search Results Dropdown Popover */}
+            {searchOpen && liveQuery.trim() && (
+              <div className="live-search-popover">
+                {loadingSuggestions ? (
+                  <div style={{ padding: '1rem', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.85rem' }}>
+                    Searching...
+                  </div>
+                ) : suggestions.length > 0 ? (
+                  <>
+                    <div style={{ padding: '0.5rem 0.9rem', fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', letterSpacing: '0.5px' }}>
+                      TOP MATCHES
+                    </div>
+                    {suggestions.map((item) => {
+                      const title = item.title || item.name || 'Untitled';
+                      const year = (item.release_date || item.first_air_date || '').slice(0, 4);
+                      const rating = item.vote_average ? item.vote_average.toFixed(1) : null;
+                      const posterUrl = item.poster_path 
+                        ? `https://image.tmdb.org/t/p/w92${item.poster_path}`
+                        : null;
+
+                      return (
+                        <div
+                          key={`${item.media_type}-${item.id}`}
+                          className="live-search-item"
+                          onClick={() => handleSelectSuggestion(item)}
+                        >
+                          {posterUrl ? (
+                            <img src={posterUrl} alt={title} className="live-search-poster" />
+                          ) : (
+                            <div className="live-search-poster" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                              <Film size={20} color="var(--text-muted)" />
+                            </div>
+                          )}
+                          <div className="live-search-info">
+                            <div className="live-search-title">{title}</div>
+                            <div className="live-search-meta">
+                              <span className="live-search-badge">
+                                {item.media_type === 'tv' ? 'TV' : 'Movie'}
+                              </span>
+                              {year && <span>{year}</span>}
+                              {rating && (
+                                <span style={{ display: 'flex', alignItems: 'center', gap: '3px', color: '#f59e0b' }}>
+                                  <Star size={11} fill="#f59e0b" />
+                                  {rating}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                    <div
+                      className="live-search-view-all"
+                      onClick={handleSearchSubmit}
+                    >
+                      View all results for "{liveQuery}" →
+                    </div>
+                  </>
+                ) : (
+                  <div style={{ padding: '1rem', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.85rem' }}>
+                    No quick matches found. Press Enter to search.
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </nav>
 

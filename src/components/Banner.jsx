@@ -1,7 +1,9 @@
 import { useEffect, useState, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Play, Info, ChevronLeft, ChevronRight, Star, Flame, Plus, Check } from 'lucide-react';
+import { Play, Info, ChevronLeft, ChevronRight, Star, Flame, Plus, Check, Film } from 'lucide-react';
 import { useUser } from '../context/UserContext';
+import { getVideos } from '../services/tmdb';
+import TrailerModal from './TrailerModal';
 
 const AUTO_PLAY_INTERVAL = 6500;
 
@@ -10,6 +12,8 @@ const Banner = ({ fetchFunction, type }) => {
   const [currentIndex, setCurrentIndex] = useState(0);
   const [loading, setLoading] = useState(true);
   const [isPaused, setIsPaused] = useState(false);
+  const [trailerModalOpen, setTrailerModalOpen] = useState(false);
+  const [trailerKey, setTrailerKey] = useState(null);
   const navigate = useNavigate();
   const { toggleWatchlist, isInWatchlist } = useUser();
 
@@ -52,6 +56,20 @@ const Banner = ({ fetchFunction, type }) => {
 
   const goToSlide = (idx) => {
     setCurrentIndex(idx);
+  };
+
+  const handleWatchTrailer = async (movieItem, mType) => {
+    setIsPaused(true);
+    try {
+      const videoData = await getVideos(mType, movieItem.id);
+      const trailer = videoData?.results?.find(v => v.site === 'YouTube' && v.type === 'Trailer') 
+        || videoData?.results?.find(v => v.site === 'YouTube');
+      setTrailerKey(trailer?.key || null);
+      setTrailerModalOpen(true);
+    } catch (e) {
+      setTrailerKey(null);
+      setTrailerModalOpen(true);
+    }
   };
 
   // Auto-play interval
@@ -199,6 +217,13 @@ const Banner = ({ fetchFunction, type }) => {
           </button>
           <button 
             type="button"
+            className="banner-button trailer" 
+            onClick={() => handleWatchTrailer(currentMovie, itemMediaType)}
+          >
+            <Film size={18} /> Trailer
+          </button>
+          <button 
+            type="button"
             className="banner-button info"
             onClick={() => navigate(`/play/${itemMediaType}/${currentMovie.id}`)}
           >
@@ -247,6 +272,17 @@ const Banner = ({ fetchFunction, type }) => {
           })}
         </div>
       )}
+
+      {/* Official Trailer Modal */}
+      <TrailerModal
+        isOpen={trailerModalOpen}
+        onClose={() => {
+          setTrailerModalOpen(false);
+          setIsPaused(false);
+        }}
+        title={currentMovie.title || currentMovie.name}
+        videoKey={trailerKey}
+      />
     </header>
   );
 };

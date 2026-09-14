@@ -57,6 +57,18 @@ export const UserProvider = ({ children }) => {
 
   const markWatched = (details, type, season, episode) => {
     if (!activeProfile || !details) return;
+
+    // Deduplication guard: do not re-serialize or re-render if already saved with the same season/episode recently
+    const current = activeProfile.history?.[`${details.id}`];
+    if (
+      current && 
+      current.season === season && 
+      current.episode === episode &&
+      Date.now() - (current.timestamp || 0) < 60000
+    ) {
+      return;
+    }
+
     const newHistory = { 
       ...activeProfile.history, 
       [`${details.id}`]: { 

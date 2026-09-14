@@ -12,6 +12,14 @@ const MovieCard = ({ item, type, isLargeRow, onRemove, showProgress }) => {
     ? `https://image.tmdb.org/t/p/w500${imagePath}`
     : 'https://via.placeholder.com/500x280?text=No+Image';
 
+  const srcSet = imagePath 
+    ? `https://image.tmdb.org/t/p/w342${imagePath} 342w, https://image.tmdb.org/t/p/w500${imagePath} 500w, https://image.tmdb.org/t/p/w780${imagePath} 780w`
+    : undefined;
+
+  const sizes = isLargeRow 
+    ? '(max-width: 600px) 140px, (max-width: 1024px) 180px, 220px'
+    : '(max-width: 600px) 200px, (max-width: 1024px) 280px, 320px';
+
   const handleToggle = (e) => {
     e.preventDefault();
     e.stopPropagation();
@@ -27,7 +35,15 @@ const MovieCard = ({ item, type, isLargeRow, onRemove, showProgress }) => {
   return (
     <Link to={`/play/${mediaType}/${item.id}`} className={`row-card ${isLargeRow ? 'row-card-large' : ''}`}>
       <div style={{ position: 'relative' }}>
-        <img src={imageUrl} alt={item.title || item.name} loading="lazy" className="row-card-img" />
+        <img 
+          src={imageUrl} 
+          srcSet={srcSet}
+          sizes={sizes}
+          alt={item.title || item.name} 
+          loading="lazy" 
+          decoding="async"
+          className="row-card-img" 
+        />
         
         {onRemove && (
           <button 

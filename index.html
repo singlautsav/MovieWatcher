@@ -3,17 +3,31 @@
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="apple-touch-icon" href="/icon-192.svg" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <title>MovieWatcher | Stream Free Movies & TV Shows in HD</title>
-    <meta name="description" content="Watch your favorite movies and TV shows for free in HD. Experience a premium, ad-free UI with personalized profiles, continue watching, and more." />
+    <meta name="description" content="Watch your favorite movies and TV shows for free in HD. Experience a premium, ad-light UI with personalized profiles, continue watching, and more." />
     <meta name="keywords" content="movies, tv shows, free streaming, hd movies, watch online, moviewatcher" />
     <meta property="og:title" content="MovieWatcher | Stream Free Movies & TV Shows in HD" />
     <meta property="og:description" content="Watch your favorite movies and TV shows for free in HD. Experience a premium UI with personalized profiles and continue watching capabilities." />
     <meta property="og:type" content="website" />
-    <meta name="theme-color" content="#121212" />
+    <meta property="og:image" content="/icon-512.svg" />
+    <meta name="theme-color" content="#0b0f19" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="MovieWatcher" />
+    <meta name="mobile-web-app-capable" content="yes" />
   </head>
   <body>
     <div id="root"></div>
     <script type="module" src="/src/main.jsx"></script>
+    <script>
+      if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
+        window.addEventListener('load', () => {
+          navigator.serviceWorker.register('/sw.js').catch(() => {});
+        });
+      }
+    </script>
   </body>
 </html>
