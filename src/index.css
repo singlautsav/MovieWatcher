@@ -846,6 +846,29 @@ a {
   color: #ffffff;
 }
 
+.server-trigger-badge {
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 0.1rem 0.45rem;
+  border-radius: 0.4rem;
+  white-space: nowrap;
+}
+.server-trigger-badge.clean {
+  background: rgba(16, 185, 129, 0.18);
+  border: 1px solid rgba(16, 185, 129, 0.4);
+  color: #34d399;
+}
+.server-trigger-badge.minimal {
+  background: rgba(6, 182, 212, 0.18);
+  border: 1px solid rgba(6, 182, 212, 0.4);
+  color: #22d3ee;
+}
+.server-trigger-badge.standard {
+  background: rgba(245, 158, 11, 0.15);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  color: #fbbf24;
+}
+
 .server-item-left {
   display: flex;
   align-items: center;
@@ -857,15 +880,68 @@ a {
   height: 7px;
   border-radius: 50%;
   background: rgba(255, 255, 255, 0.3);
+  flex-shrink: 0;
 }
 .server-status-dot.active {
   background: #10b981;
   box-shadow: 0 0 6px #10b981;
 }
 
+.server-info-col {
+  display: flex;
+  flex-direction: column;
+  gap: 0.18rem;
+  text-align: left;
+}
+
+.server-title-row {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+
 .server-item-name {
   font-weight: 600;
   font-size: 0.88rem;
+  color: #ffffff;
+}
+
+.server-item-provider-label {
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  font-weight: 500;
+}
+
+.server-ad-badge {
+  font-size: 0.65rem;
+  font-weight: 700;
+  padding: 0.08rem 0.4rem;
+  border-radius: 0.35rem;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+.server-ad-badge.clean {
+  background: rgba(16, 185, 129, 0.18);
+  border: 1px solid rgba(16, 185, 129, 0.4);
+  color: #34d399;
+  box-shadow: 0 0 8px rgba(16, 185, 129, 0.15);
+}
+.server-ad-badge.minimal {
+  background: rgba(6, 182, 212, 0.16);
+  border: 1px solid rgba(6, 182, 212, 0.38);
+  color: #22d3ee;
+}
+.server-ad-badge.standard {
+  background: rgba(148, 163, 184, 0.12);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  color: #94a3b8;
+}
+
+.server-item-subtext {
+  font-size: 0.72rem;
+  color: rgba(255, 255, 255, 0.48);
+  font-weight: 400;
 }
 
 .server-tag-fast {
@@ -893,6 +969,7 @@ a {
   color: var(--primary);
   font-size: 0.75rem;
   font-weight: 700;
+  flex-shrink: 0;
 }
 .video-container { width: 100%; aspect-ratio: 16/9; overflow: hidden; margin-bottom: 2rem; }
 .video-container iframe { width: 100%; height: 100%; border: none; }

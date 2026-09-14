@@ -256,6 +256,11 @@ const Player = () => {
               <div className="server-trigger-content">
                 <span className="server-live-dot" />
                 <span className="server-active-name">{currentProvider?.name || 'Server 1'}</span>
+                {currentProvider?.badge && (
+                  <span className={`server-trigger-badge ${currentProvider.adLevel || 'clean'}`}>
+                    {currentProvider.badge}
+                  </span>
+                )}
               </div>
               <div className="server-trigger-badge-wrap">
                 <span className="server-online-count">{workingProviders.length} Online</span>
@@ -293,7 +298,7 @@ const Player = () => {
                       </div>
 
                       <div className="server-menu-list">
-                        {workingProviders.map((p, idx) => {
+                        {workingProviders.map((p) => {
                           const isCurrent = p.name === currentProvider?.name;
                           return (
                             <button
@@ -310,9 +315,20 @@ const Player = () => {
                             >
                               <div className="server-item-left">
                                 <span className={`server-status-dot ${isCurrent ? 'active' : ''}`} />
-                                <span className="server-item-name">{p.name}</span>
-                                {idx === 0 && <span className="server-tag-fast">Fastest</span>}
-                                {idx === 1 && <span className="server-tag-hd">HD 1080p</span>}
+                                <div className="server-info-col">
+                                  <div className="server-title-row">
+                                    <span className="server-item-name">{p.name}</span>
+                                    {p.label && <span className="server-item-provider-label">{p.label}</span>}
+                                    {p.badge && (
+                                      <span className={`server-ad-badge ${p.adLevel || 'clean'}`}>
+                                        {p.badge}
+                                      </span>
+                                    )}
+                                  </div>
+                                  {p.tag && (
+                                    <span className="server-item-subtext">{p.tag}</span>
+                                  )}
+                                </div>
                               </div>
                               {isCurrent && (
                                 <div className="server-item-active-pill">
@@ -346,7 +362,7 @@ const Player = () => {
                     </div>
 
                     <div className="server-menu-list">
-                      {workingProviders.map((p, idx) => {
+                      {workingProviders.map((p) => {
                         const isCurrent = p.name === currentProvider?.name;
                         return (
                           <button
@@ -363,9 +379,20 @@ const Player = () => {
                           >
                             <div className="server-item-left">
                               <span className={`server-status-dot ${isCurrent ? 'active' : ''}`} />
-                              <span className="server-item-name">{p.name}</span>
-                              {idx === 0 && <span className="server-tag-fast">Fastest</span>}
-                              {idx === 1 && <span className="server-tag-hd">HD 1080p</span>}
+                              <div className="server-info-col">
+                                <div className="server-title-row">
+                                  <span className="server-item-name">{p.name}</span>
+                                  {p.label && <span className="server-item-provider-label">{p.label}</span>}
+                                  {p.badge && (
+                                    <span className={`server-ad-badge ${p.adLevel || 'clean'}`}>
+                                      {p.badge}
+                                    </span>
+                                  )}
+                                </div>
+                                {p.tag && (
+                                  <span className="server-item-subtext">{p.tag}</span>
+                                )}
+                              </div>
                             </div>
                             {isCurrent && (
                               <div className="server-item-active-pill">
@@ -441,6 +468,8 @@ const Player = () => {
             key={currentProvider?.name || 'player-stream'}
             src={iframeSrc} 
             allowFullScreen 
+            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+            referrerPolicy="origin"
             title="Video Player"
           ></iframe>
         )}

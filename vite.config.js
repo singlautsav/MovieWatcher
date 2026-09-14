@@ -28,14 +28,13 @@ const vercelApiSimulation = () => ({
 
         const html = await fetchRes.text();
         const lowerHtml = html.toLowerCase();
-        let isSoft404 = lowerHtml.includes('this page could not be found') || 
+        let isSoft404 = /<title[^>]*>(404|not found)/i.test(html) ||
                           lowerHtml.includes('video not found') || 
                           lowerHtml.includes('file was deleted') ||
-                          lowerHtml.includes('404 not found') ||
                           lowerHtml.includes('movie not found') ||
                           lowerHtml.includes('redirecting...') ||
                           lowerHtml.includes('just a moment...') ||
-                          html.includes('"title":"$undefined"');
+                          lowerHtml.includes('domain has expired');
                           
         // Vidsrc wrapper deep-check (if it wraps an external sub-frame)
         if (!isSoft404 && urlStr.includes('vidsrc') && lowerHtml.includes('<iframe')) {
