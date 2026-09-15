@@ -1,8 +1,72 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
-import { discoverContent, searchContent, getGenres } from '../services/tmdb';
+import { 
+  discoverContent, 
+  searchContent, 
+  getGenres, 
+  fetchFromTMDB,
+  getTopRated8Plus,
+  getReleases2025,
+  getFamilyNight,
+  getHiddenGems 
+} from '../services/tmdb';
 import MovieCard from '../components/MovieCard';
-import { Search, Filter, Star, X } from 'lucide-react';
+import { Search, Filter, Star, X, Sparkles } from 'lucide-react';
+
+const EXPLORE_DISCOVERY_CHIPS = [
+  { 
+    id: 'trending', 
+    label: '🔥 Trending Today', 
+    fetcher: (mediaType, page = 1) => fetchFromTMDB(`/trending/${mediaType === 'tv' ? 'tv' : 'movie'}/day`, { page }) 
+  },
+  { 
+    id: 'top_rated_8', 
+    label: '⭐ Top Rated 8+', 
+    fetcher: (mediaType, page = 1) => getTopRated8Plus(mediaType || 'movie', page) 
+  },
+  { 
+    id: 'releases_2025', 
+    label: '🎬 2025 Releases', 
+    fetcher: (mediaType, page = 1) => getReleases2025(mediaType || 'movie', page) 
+  },
+  { 
+    id: 'family', 
+    label: '🍿 Family Night', 
+    fetcher: (mediaType, page = 1) => getFamilyNight(mediaType || 'movie', page) 
+  },
+  { 
+    id: 'hidden_gems', 
+    label: '💎 Hidden Gems', 
+    fetcher: (mediaType, page = 1) => getHiddenGems(mediaType || 'movie', page) 
+  },
+  { 
+    id: 'action', 
+    label: '⚡ Action Packed', 
+    fetcher: (mediaType, page = 1) => discoverContent(mediaType || 'movie', { 
+      with_genres: mediaType === 'tv' ? 10759 : 28, 
+      sort_by: 'popularity.desc', 
+      page 
+    }) 
+  },
+  { 
+    id: 'scifi', 
+    label: '🚀 Sci-Fi & Fantasy', 
+    fetcher: (mediaType, page = 1) => discoverContent(mediaType || 'movie', { 
+      with_genres: mediaType === 'tv' ? 10765 : '878,14', 
+      sort_by: 'popularity.desc', 
+      page 
+    }) 
+  },
+  { 
+    id: 'comedy', 
+    label: '😂 Comedy', 
+    fetcher: (mediaType, page = 1) => discoverContent(mediaType || 'movie', { 
+      with_genres: 35, 
+      sort_by: 'popularity.desc', 
+      page 
+    }) 
+  }
+];
 
 const useIsMobile = () => {
   const [isMobile, setIsMobile] = useState(window.innerWidth <= 900);
@@ -28,6 +92,7 @@ const Explore = () => {
   const [genres, setGenres] = useState([]);
   
   const [searchQuery, setSearchQuery] = useState('');
+  const [activeChip, setActiveChip] = useState(null);
   const [selectedGenre, setSelectedGenre] = useState('');
   const [minRating, setMinRating] = useState(0);
   const [sortBy, setSortBy] = useState('popularity.desc');
@@ -40,6 +105,10 @@ const Explore = () => {
     getGenres(type || 'movie').then(data => {
       if (data?.genres) setGenres(data.genres);
     });
+    // Reset chip when switching between Movies and TV
+    setActiveChip(null);
+    setSearchQuery('');
+    setIsSearchMode(false);
   }, [type]);
 
   const fetchResults = useCallback(async (pageNum = 1, append = false) => {
@@ -48,6 +117,11 @@ const Explore = () => {
     
     if (isSearchMode && searchQuery.trim() !== '') {
       data = await searchContent(searchQuery, pageNum);
+    } else if (activeChip) {
+      const chip = EXPLORE_DISCOVERY_CHIPS.find(c => c.id === activeChip);
+      if (chip) {
+        data = await chip.fetcher(type || 'movie', pageNum);
+      }
     } else {
       const params = {
         page: pageNum,
@@ -59,18 +133,22 @@ const Explore = () => {
     }
 
     if (data?.results) {
-      setItems(prev => append ? [...prev, ...data.results] : data.results);
-      setTotalPages(data.total_pages);
+      const formatted = data.results.map(item => ({
+        ...item,
+        media_type: item.media_type || type || 'movie'
+      }));
+      setItems(prev => append ? [...prev, ...formatted] : formatted);
+      setTotalPages(data.total_pages || 10);
     }
     setLoading(false);
-  }, [type, isSearchMode, searchQuery, sortBy, minRating, selectedGenre]);
+  }, [type, isSearchMode, searchQuery, sortBy, minRating, selectedGenre, activeChip]);
 
   useEffect(() => {
     setPage(1);
     fetchResults(1, false);
   }, [fetchResults]);
 
-  // Infinite scroll
+  // Infinite scroll for regular exploration, discovery chips, and search
   useEffect(() => {
     if (!sentinelRef.current) return;
     const observer = new IntersectionObserver((entries) => {
@@ -88,6 +166,7 @@ const Explore = () => {
   const handleSearchSubmit = (e) => {
     e.preventDefault();
     if (searchQuery.trim()) {
+      setActiveChip(null);
       setIsSearchMode(true);
       setPage(1);
       fetchResults(1, false);
@@ -100,14 +179,33 @@ const Explore = () => {
     setPage(1);
   };
 
+  const handleChipToggle = (chipId) => {
+    if (activeChip === chipId) {
+      setActiveChip(null);
+    } else {
+      setActiveChip(chipId);
+      setIsSearchMode(false);
+      setSearchQuery('');
+    }
+    setPage(1);
+  };
+
   const selectedGenreName = genres.find(g => String(g.id) === String(selectedGenre))?.name;
+  const activeChipObj = EXPLORE_DISCOVERY_CHIPS.find(c => c.id === activeChip);
 
   // Filter content for the sidebar / bottom sheet
   const filterContent = (
     <>
       <div className="filter-group">
         <label>Sort By</label>
-        <select value={sortBy} onChange={(e) => setSortBy(e.target.value)} className="custom-select">
+        <select 
+          value={sortBy} 
+          onChange={(e) => { 
+            setActiveChip(null); 
+            setSortBy(e.target.value); 
+          }} 
+          className="custom-select"
+        >
           <option value="popularity.desc">Popularity (Desc)</option>
           <option value="popularity.asc">Popularity (Asc)</option>
           <option value="vote_average.desc">Rating (Desc)</option>
@@ -118,7 +216,14 @@ const Explore = () => {
 
       <div className="filter-group">
         <label>Genre</label>
-        <select value={selectedGenre} onChange={(e) => setSelectedGenre(e.target.value)} className="custom-select">
+        <select 
+          value={selectedGenre} 
+          onChange={(e) => { 
+            setActiveChip(null); 
+            setSelectedGenre(e.target.value); 
+          }} 
+          className="custom-select"
+        >
           <option value="">All Genres</option>
           {genres.map(g => (
             <option key={g.id} value={g.id}>{g.name}</option>
@@ -135,7 +240,10 @@ const Explore = () => {
           type="range" 
           min="0" max="10" step="1" 
           value={minRating} 
-          onChange={(e) => setMinRating(e.target.value)} 
+          onChange={(e) => { 
+            setActiveChip(null); 
+            setMinRating(e.target.value); 
+          }} 
           className="custom-range"
         />
       </div>
@@ -150,7 +258,7 @@ const Explore = () => {
         <form onSubmit={handleSearchSubmit} className="search-bar">
           <input 
             type="text" 
-            placeholder="Search movies, tv shows..." 
+            placeholder={`Search ${type === 'tv' ? 'tv shows...' : 'movies...'}`} 
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
           />
@@ -160,9 +268,36 @@ const Explore = () => {
         </form>
       </div>
 
-      {/* Active filter pills (mobile) */}
-      {!isSearchMode && (selectedGenreName || minRating > 0) && (
+      {/* Quick-Discovery Filter Chips */}
+      {!isSearchMode && (
+        <div className="explore-discovery-container">
+          <div className="explore-discovery-bar">
+            {EXPLORE_DISCOVERY_CHIPS.map((chip) => {
+              const isActive = activeChip === chip.id;
+              return (
+                <button
+                  key={chip.id}
+                  className={`discovery-chip ${isActive ? 'active' : ''}`}
+                  onClick={() => handleChipToggle(chip.id)}
+                >
+                  <span>{chip.label}</span>
+                  {isActive && <X size={13} style={{ marginLeft: '4px', opacity: 0.8 }} />}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Active filter pills */}
+      {!isSearchMode && (selectedGenreName || minRating > 0 || activeChipObj) && (
         <div className="active-filters">
+          {activeChipObj && (
+            <div className="active-filter-pill" style={{ background: 'rgba(229, 9, 20, 0.25)', borderColor: 'var(--primary)' }}>
+              <span>{activeChipObj.label}</span>
+              <button onClick={() => { setActiveChip(null); setPage(1); }}><X size={12} /></button>
+            </div>
+          )}
           {selectedGenreName && (
             <div className="active-filter-pill">
               {selectedGenreName}

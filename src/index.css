@@ -3352,6 +3352,33 @@ a {
   box-shadow: 0 4px 14px rgba(229, 9, 20, 0.45);
 }
 
+/* Explore Page Discovery Pills Bar */
+.explore-discovery-container {
+  width: 100%;
+  margin: 0.25rem 0 1.25rem;
+  overflow: hidden;
+}
+
+.explore-discovery-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  overflow-x: auto;
+  padding: 0.2rem 0.2rem 0.6rem;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.explore-discovery-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.explore-discovery-bar .discovery-chip {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+
 .recent-searches-box {
   max-width: 600px;
   margin: 1.5rem auto 2rem;

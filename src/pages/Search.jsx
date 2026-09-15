@@ -2,25 +2,26 @@ import { useState, useEffect, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { 
   searchContent, 
-  getTrending, 
-  getTopRated, 
-  getActionMovies, 
-  getAnimationMovies, 
-  getSciFiMovies, 
-  getComedyMovies, 
+  fetchFromTMDB,
+  getTopRated8Plus,
+  getReleases2025,
+  getFamilyNight,
+  getHiddenGems,
+  discoverContent,
   getPopular 
 } from '../services/tmdb';
 import MovieCard from '../components/MovieCard';
 import { Search as SearchIcon, X, Clock, Trash2, Flame } from 'lucide-react';
 
 const DISCOVERY_CHIPS = [
-  { id: 'trending', label: '🔥 Trending Today', fetcher: () => getTrending('all', 'day'), defaultType: 'movie' },
-  { id: 'top_rated', label: '⭐ Top Rated', fetcher: () => getTopRated('movie'), defaultType: 'movie' },
-  { id: 'action', label: '⚡ Action Packed', fetcher: () => getActionMovies(), defaultType: 'movie' },
-  { id: 'animation', label: '🍿 Animation & Anime', fetcher: () => getAnimationMovies(), defaultType: 'movie' },
-  { id: 'scifi', label: '🚀 Sci-Fi', fetcher: () => getSciFiMovies(), defaultType: 'movie' },
-  { id: 'comedy', label: '😂 Comedy', fetcher: () => getComedyMovies(), defaultType: 'movie' },
-  { id: 'tv', label: '📺 Popular TV', fetcher: () => getPopular('tv'), defaultType: 'tv' }
+  { id: 'trending', label: '🔥 Trending Today', fetcher: (page = 1) => fetchFromTMDB('/trending/all/day', { page }), defaultType: 'movie' },
+  { id: 'top_rated', label: '⭐ Top Rated 8+', fetcher: (page = 1) => getTopRated8Plus('movie', page), defaultType: 'movie' },
+  { id: 'releases_2025', label: '🎬 2025 Releases', fetcher: (page = 1) => getReleases2025('movie', page), defaultType: 'movie' },
+  { id: 'family', label: '🍿 Family Night', fetcher: (page = 1) => getFamilyNight('movie', page), defaultType: 'movie' },
+  { id: 'hidden_gems', label: '💎 Hidden Gems', fetcher: (page = 1) => getHiddenGems('movie', page), defaultType: 'movie' },
+  { id: 'action', label: '⚡ Action Packed', fetcher: (page = 1) => discoverContent('movie', { with_genres: 28, sort_by: 'popularity.desc', page }), defaultType: 'movie' },
+  { id: 'scifi', label: '🚀 Sci-Fi & Fantasy', fetcher: (page = 1) => discoverContent('movie', { with_genres: '878,14', sort_by: 'popularity.desc', page }), defaultType: 'movie' },
+  { id: 'tv', label: '📺 Binge TV', fetcher: (page = 1) => discoverContent('tv', { 'vote_average.gte': 7.8, sort_by: 'popularity.desc', page }), defaultType: 'tv' }
 ];
 
 const SearchSkeleton = () => (
@@ -108,22 +109,22 @@ const Search = () => {
     }
   };
 
-  // Fetch chip results
-  const fetchChipResults = async (chipId) => {
+  // Fetch chip results with multi-page infinite scroll support
+  const fetchChipResults = async (chipId, pageNum = 1, append = false) => {
     const chip = DISCOVERY_CHIPS.find(c => c.id === chipId);
     if (!chip) return;
 
     setLoading(true);
-    setResults([]);
+    if (!append) setResults([]);
     try {
-      const data = await chip.fetcher();
+      const data = await chip.fetcher(pageNum);
       if (data?.results) {
         const withType = data.results.map(item => ({
           ...item,
           media_type: item.media_type || chip.defaultType
         }));
-        setResults(withType);
-        setTotalPages(1);
+        setResults(prev => append ? [...prev, ...withType] : withType);
+        setTotalPages(data.total_pages || 10);
       }
     } catch (err) {
       console.error('Chip fetch error:', err);
@@ -136,9 +137,10 @@ const Search = () => {
   const handleChipClick = (chipId) => {
     if (activeChip === chipId) return;
     setActiveChip(chipId);
+    setPage(1);
     setQuery('');
     setSearchParams({});
-    fetchChipResults(chipId);
+    fetchChipResults(chipId, 1, false);
   };
 
   // Handle initial load
@@ -146,7 +148,8 @@ const Search = () => {
     if (initialQuery.trim()) {
       fetchSearchResults(initialQuery, 1, false);
     } else if (activeChip) {
-      fetchChipResults(activeChip);
+      setPage(1);
+      fetchChipResults(activeChip, 1, false);
     }
   }, []);
 
@@ -155,7 +158,8 @@ const Search = () => {
     if (!query.trim()) {
       if (!activeChip) {
         setActiveChip('trending');
-        fetchChipResults('trending');
+        setPage(1);
+        fetchChipResults('trending', 1, false);
       }
       return;
     }
@@ -170,20 +174,24 @@ const Search = () => {
     return () => clearTimeout(delayDebounceFn);
   }, [query]);
 
-  // Infinite scroll for text search
+  // Infinite scroll for both text search & discovery chips
   useEffect(() => {
     if (!sentinelRef.current) return;
     const observer = new IntersectionObserver((entries) => {
-      if (entries[0].isIntersecting && !loading && page < totalPages && query.trim()) {
+      if (entries[0].isIntersecting && !loading && page < totalPages) {
         const nextPage = page + 1;
         setPage(nextPage);
-        fetchSearchResults(query, nextPage, true);
+        if (query.trim()) {
+          fetchSearchResults(query, nextPage, true);
+        } else if (activeChip) {
+          fetchChipResults(activeChip, nextPage, true);
+        }
       }
     }, { threshold: 0.1 });
 
     observer.observe(sentinelRef.current);
     return () => observer.disconnect();
-  }, [loading, page, totalPages, query]);
+  }, [loading, page, totalPages, query, activeChip]);
 
   return (
     <div className="explore-page search-page-mobile page-enter" style={{ minHeight: '100vh', paddingTop: '100px' }}>

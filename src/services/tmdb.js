@@ -61,3 +61,33 @@ export const getAnimationMovies = () => fetchFromTMDB('/discover/movie', { with_
 export const getSciFiTV = () => fetchFromTMDB('/discover/tv', { with_genres: 10765 });
 export const getRealityTV = () => fetchFromTMDB('/discover/tv', { with_genres: 10764 });
 export const getCrimeTV = () => fetchFromTMDB('/discover/tv', { with_genres: 80 });
+
+// Curated Discovery Filters for High Engagement
+export const getTopRated8Plus = (type = 'movie', page = 1) => discoverContent(type, {
+  'vote_average.gte': 8,
+  'vote_count.gte': type === 'tv' ? 150 : 300,
+  sort_by: 'vote_average.desc',
+  page
+});
+
+export const getReleases2025 = (type = 'movie', page = 1) => discoverContent(type, {
+  [type === 'tv' ? 'first_air_date_year' : 'primary_release_year']: 2025,
+  sort_by: 'popularity.desc',
+  page
+});
+
+export const getFamilyNight = (type = 'movie', page = 1) => discoverContent(type, {
+  with_genres: '10751,16',
+  'vote_average.gte': 7.0,
+  sort_by: 'popularity.desc',
+  page
+});
+
+export const getHiddenGems = (type = 'movie', page = 1) => discoverContent(type, {
+  'vote_average.gte': 7.5,
+  'vote_count.gte': type === 'tv' ? 60 : 100,
+  'vote_count.lte': 3500,
+  sort_by: 'vote_average.desc',
+  page
+});
+
