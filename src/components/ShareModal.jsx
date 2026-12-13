@@ -1,43 +1,65 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { X, Share2, Copy, Check, Smartphone } from 'lucide-react';
 
 const ShareModal = ({ isOpen, onClose, title, currentUrl }) => {
   const [copied, setCopied] = useState(false);
+  const closeBtnRef = useRef(null);
+  const copyTimerRef = useRef(null);
   const shareUrl = currentUrl || (typeof window !== 'undefined' ? window.location.href : '');
 
   useEffect(() => {
     if (!isOpen) return;
 
+    const previouslyFocused = document.activeElement;
     const handleKeyDown = (e) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      }
     };
 
     document.body.style.overflow = 'hidden';
     window.addEventListener('keydown', handleKeyDown);
+    closeBtnRef.current?.focus();
 
     return () => {
       document.body.style.overflow = '';
       window.removeEventListener('keydown', handleKeyDown);
+      if (previouslyFocused && typeof previouslyFocused.focus === 'function') {
+        previouslyFocused.focus();
+      }
     };
   }, [isOpen, onClose]);
 
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) {
+        clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
   if (!isOpen) return null;
+
+  const markCopied = () => {
+    setCopied(true);
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = setTimeout(() => setCopied(false), 2500);
+  };
 
   const handleCopy = async () => {
     try {
       await navigator.clipboard.writeText(shareUrl);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2500);
-    } catch (e) {
+      markCopied();
+    } catch {
       const textarea = document.createElement('textarea');
       textarea.value = shareUrl;
       document.body.appendChild(textarea);
       textarea.select();
       document.execCommand('copy');
       document.body.removeChild(textarea);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2500);
+      markCopied();
     }
   };
 
@@ -49,7 +71,7 @@ const ShareModal = ({ isOpen, onClose, title, currentUrl }) => {
           text: `Stream ${title || 'movies and TV shows'} in HD for free on MovieWatcher!`,
           url: shareUrl,
         });
-      } catch (err) {
+      } catch {
         // User cancelled or share failed
       }
     } else {
@@ -58,19 +80,30 @@ const ShareModal = ({ isOpen, onClose, title, currentUrl }) => {
   };
 
   // Free, high-speed, zero-cost QR code image
-  const qrCodeUrl = `https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(shareUrl)}&bgcolor=0e1320&color=ffffff&qzone=2`;
+  const qrCodeUrl = `https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(
+    shareUrl
+  )}&bgcolor=0e1320&color=ffffff&qzone=2`;
 
   return createPortal(
-    <div className="trailer-modal-overlay" onClick={onClose} role="dialog" aria-modal="true">
+    <div
+      className="trailer-modal-overlay"
+      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="share-modal-title"
+    >
       <div className="share-modal-card glass-panel" onClick={(e) => e.stopPropagation()}>
         <div className="share-modal-header">
           <div className="share-modal-title-group">
             <Share2 size={18} className="share-modal-icon" />
-            <h3 className="share-modal-title">Share & Play on Mobile</h3>
+            <h3 id="share-modal-title" className="share-modal-title">
+              Share &amp; Play on Mobile
+            </h3>
           </div>
-          <button 
-            type="button" 
-            className="trailer-modal-close-btn" 
+          <button
+            ref={closeBtnRef}
+            type="button"
+            className="trailer-modal-close-btn"
             onClick={onClose}
             aria-label="Close Share Modal"
           >
@@ -82,9 +115,9 @@ const ShareModal = ({ isOpen, onClose, title, currentUrl }) => {
           {/* QR Code Section */}
           <div className="share-qr-container">
             <div className="share-qr-frame">
-              <img 
-                src={qrCodeUrl} 
-                alt="Scan QR code to watch on mobile" 
+              <img
+                src={qrCodeUrl}
+                alt="Scan QR code to watch on mobile"
                 className="share-qr-image"
                 loading="eager"
               />
@@ -97,19 +130,23 @@ const ShareModal = ({ isOpen, onClose, title, currentUrl }) => {
 
           {/* Copy Link Section */}
           <div className="share-link-section">
-            <label className="share-link-label">Direct Stream Link</label>
+            <label htmlFor="share-link-input" className="share-link-label">
+              Direct Stream Link
+            </label>
             <div className="share-link-box">
-              <input 
-                type="text" 
-                readOnly 
-                value={shareUrl} 
+              <input
+                id="share-link-input"
+                type="text"
+                readOnly
+                value={shareUrl}
                 className="share-link-input"
                 onClick={(e) => e.target.select()}
               />
-              <button 
-                type="button" 
+              <button
+                type="button"
                 className={`share-copy-btn ${copied ? 'copied' : ''}`}
                 onClick={handleCopy}
+                aria-label={copied ? 'Link copied' : 'Copy direct stream link'}
               >
                 {copied ? <Check size={16} /> : <Copy size={16} />}
                 <span>{copied ? 'Copied!' : 'Copy'}</span>
@@ -119,11 +156,7 @@ const ShareModal = ({ isOpen, onClose, title, currentUrl }) => {
 
           {/* Native Web Share API if supported */}
           {typeof navigator !== 'undefined' && navigator.share && (
-            <button 
-              type="button" 
-              className="share-native-btn"
-              onClick={handleNativeShare}
-            >
+            <button type="button" className="share-native-btn" onClick={handleNativeShare}>
               <Share2 size={16} />
               <span>Share via Apps...</span>
             </button>

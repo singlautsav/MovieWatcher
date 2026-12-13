@@ -1,77 +1,273 @@
-import { useEffect, useState, useRef } from 'react';
+import { useEffect, useState, useRef, useMemo, useCallback } from 'react';
 import Hls from 'hls.js';
 import { getIndianChannels } from '../services/iptv';
+import { loadFavoriteChannels, saveFavoriteChannels } from '../services/storage';
+import { Radio, RefreshCw, Search, Tv, AlertCircle, Star, X } from 'lucide-react';
+
+const FAVORITES_CATEGORY = '★ Favorites';
+const STALL_TIMEOUT_MS = 10000;
 
 const LiveTV = () => {
   const [channels, setChannels] = useState([]);
-  const [filteredChannels, setFilteredChannels] = useState([]);
-  const [categories, setCategories] = useState([]);
   const [selectedCategory, setSelectedCategory] = useState('All');
-  
+  const [searchQuery, setSearchQuery] = useState('');
+  const [favoriteIds, setFavoriteIds] = useState(() => loadFavoriteChannels());
+
   const [activeChannel, setActiveChannel] = useState(null);
+  const [streamIndex, setStreamIndex] = useState(0);
+  const [streamStatus, setStreamStatus] = useState('idle'); // 'idle' | 'loading' | 'playing' | 'error'
   const [loading, setLoading] = useState(true);
+  const [fetchError, setFetchError] = useState(false);
+
   const videoRef = useRef(null);
   const hlsRef = useRef(null);
 
-  useEffect(() => {
-    getIndianChannels().then(data => {
+  const loadChannels = useCallback(async () => {
+    setLoading(true);
+    setFetchError(false);
+    try {
+      const data = await getIndianChannels();
       setChannels(data);
-      setFilteredChannels(data);
-      
-      const uniqueCats = [...new Set(data.map(c => c.category))].filter(Boolean);
-      setCategories(['All', ...uniqueCats.sort()]);
+    } catch {
+      setFetchError(true);
+      setChannels([]);
+    } finally {
       setLoading(false);
-    });
-    
-    return () => {
-      if (hlsRef.current) hlsRef.current.destroy();
-    };
+    }
   }, []);
 
   useEffect(() => {
-    if (selectedCategory === 'All') {
-      setFilteredChannels(channels);
-    } else {
-      setFilteredChannels(channels.filter(c => c.category === selectedCategory));
+    loadChannels();
+    return () => {
+      if (hlsRef.current) {
+        hlsRef.current.destroy();
+        hlsRef.current = null;
+      }
+    };
+  }, [loadChannels]);
+
+  const favoriteSet = useMemo(() => new Set(favoriteIds), [favoriteIds]);
+
+  const toggleFavoriteChannel = useCallback((channelId) => {
+    if (!channelId) return;
+    setFavoriteIds((prev) => {
+      const exists = prev.includes(channelId);
+      const next = exists ? prev.filter((id) => id !== channelId) : [...prev, channelId];
+      saveFavoriteChannels(next);
+      return next;
+    });
+  }, []);
+
+  const hasExistingFavorites = useMemo(
+    () => favoriteIds.length > 0 && channels.some((c) => favoriteSet.has(c.id)),
+    [favoriteIds, channels, favoriteSet]
+  );
+
+  // If user un-favorites all channels while viewing Favorites tab, switch back to All
+  useEffect(() => {
+    if (selectedCategory === FAVORITES_CATEGORY && !hasExistingFavorites) {
+      setSelectedCategory('All');
     }
-  }, [selectedCategory, channels]);
+  }, [selectedCategory, hasExistingFavorites]);
 
-  const playChannel = (channel) => {
+  const categories = useMemo(() => {
+    const uniqueCats = [...new Set(channels.map((c) => c.category))].filter(Boolean).sort();
+    return hasExistingFavorites
+      ? ['All', FAVORITES_CATEGORY, ...uniqueCats]
+      : ['All', ...uniqueCats];
+  }, [channels, hasExistingFavorites]);
+
+  const filteredChannels = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return channels.filter((c) => {
+      const catMatch =
+        selectedCategory === 'All'
+          ? true
+          : selectedCategory === FAVORITES_CATEGORY
+            ? favoriteSet.has(c.id)
+            : c.category === selectedCategory;
+      const nameMatch = !q || c.name.toLowerCase().includes(q);
+      return catMatch && nameMatch;
+    });
+  }, [channels, selectedCategory, searchQuery, favoriteSet]);
+
+  const selectChannel = (channel) => {
     setActiveChannel(channel);
-    const m3u8Url = channel.url;
+    setStreamIndex(0);
+    setStreamStatus('loading');
+  };
 
-    if (!m3u8Url) {
-      alert("Stream not available for this channel.");
+  const retryStream = () => {
+    if (!activeChannel) return;
+    setStreamIndex(0);
+    setStreamStatus('loading');
+  };
+
+  // Attach HLS after <video> mounts whenever activeChannel or streamIndex changes
+  useEffect(() => {
+    const videoEl = videoRef.current;
+    if (!activeChannel || !videoEl) return;
+
+    const currentUrl = activeChannel.urls?.[streamIndex];
+    if (!currentUrl) {
+      setStreamStatus('error');
       return;
     }
 
-    if (videoRef.current) {
-      if (Hls.isSupported()) {
-        if (hlsRef.current) hlsRef.current.destroy();
-        const hls = new Hls();
-        hlsRef.current = hls;
-        hls.loadSource(m3u8Url);
-        hls.attachMedia(videoRef.current);
-        hls.on(Hls.Events.MANIFEST_PARSED, () => {
-          videoRef.current.play().catch(e => console.log("Auto-play prevented", e));
-        });
-      } else if (videoRef.current.canPlayType('application/vnd.apple.mpegurl')) {
-        videoRef.current.src = m3u8Url;
-        videoRef.current.addEventListener('loadedmetadata', () => {
-          videoRef.current.play();
-        });
-      }
+    let settled = false;
+    setStreamStatus('loading');
+    if (hlsRef.current) {
+      hlsRef.current.destroy();
+      hlsRef.current = null;
     }
-  };
+
+    const advanceOrError = () => {
+      if (settled) return;
+      settled = true;
+      if (streamIndex + 1 < (activeChannel.urls?.length || 0)) {
+        setStreamIndex((prev) => prev + 1);
+      } else {
+        setStreamStatus('error');
+      }
+    };
+
+    const stallTimer = setTimeout(() => {
+      if (settled) return;
+      if (hlsRef.current) {
+        hlsRef.current.destroy();
+        hlsRef.current = null;
+      }
+      advanceOrError();
+    }, STALL_TIMEOUT_MS);
+
+    const markPlaying = () => {
+      settled = true;
+      clearTimeout(stallTimer);
+      setStreamStatus('playing');
+    };
+
+    if (Hls.isSupported()) {
+      const hls = new Hls({
+        enableWorker: true,
+        manifestLoadingTimeOut: 8000,
+        levelLoadingTimeOut: 8000,
+      });
+      hlsRef.current = hls;
+      hls.loadSource(currentUrl);
+      hls.attachMedia(videoEl);
+
+      hls.on(Hls.Events.MANIFEST_PARSED, () => {
+        markPlaying();
+        videoEl.play().catch(() => {});
+      });
+
+      hls.on(Hls.Events.ERROR, (_event, data) => {
+        if (data.fatal) {
+          clearTimeout(stallTimer);
+          hls.destroy();
+          if (hlsRef.current === hls) hlsRef.current = null;
+          advanceOrError();
+        }
+      });
+
+      return () => {
+        settled = true;
+        clearTimeout(stallTimer);
+        hls.destroy();
+        if (hlsRef.current === hls) hlsRef.current = null;
+        videoEl.pause();
+        videoEl.removeAttribute('src');
+        videoEl.load();
+      };
+    }
+
+    if (videoEl.canPlayType('application/vnd.apple.mpegurl')) {
+      videoEl.src = currentUrl;
+      const onLoaded = () => {
+        markPlaying();
+        videoEl.play().catch(() => {});
+      };
+      const onError = () => {
+        clearTimeout(stallTimer);
+        advanceOrError();
+      };
+      videoEl.addEventListener('loadedmetadata', onLoaded);
+      videoEl.addEventListener('error', onError);
+      return () => {
+        settled = true;
+        clearTimeout(stallTimer);
+        videoEl.removeEventListener('loadedmetadata', onLoaded);
+        videoEl.removeEventListener('error', onError);
+        videoEl.pause();
+        videoEl.removeAttribute('src');
+        videoEl.load();
+      };
+    }
+
+    clearTimeout(stallTimer);
+    setStreamStatus('error');
+    return () => {
+      settled = true;
+      clearTimeout(stallTimer);
+      videoEl.pause();
+      videoEl.removeAttribute('src');
+      videoEl.load();
+    };
+  }, [activeChannel, streamIndex]);
 
   if (loading) {
     return (
-      <div className="livetv-page page-enter" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: '60vh' }}>
+      <div
+        className="livetv-page page-enter"
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          justifyContent: 'center',
+          minHeight: '60vh',
+        }}
+      >
         <div className="loading-spinner" />
-        <p style={{ color: 'var(--text-muted)', marginTop: '1rem' }}>Loading Live TV Channels...</p>
+        <p style={{ color: 'var(--text-muted)', marginTop: '1rem' }}>
+          Loading Live TV Channels...
+        </p>
       </div>
     );
   }
+
+  if (fetchError) {
+    return (
+      <div
+        className="livetv-page page-enter"
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          justifyContent: 'center',
+          minHeight: '60vh',
+          textAlign: 'center',
+          gap: '1rem',
+        }}
+      >
+        <AlertCircle size={42} color="var(--primary)" />
+        <h2>Could not load Live TV channels</h2>
+        <p style={{ color: 'var(--text-muted)', maxWidth: '420px', fontSize: '0.92rem' }}>
+          The IPTV playlist could not be reached right now. Check your connection and try again.
+        </p>
+        <button
+          type="button"
+          className="btn"
+          onClick={loadChannels}
+          style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem' }}
+        >
+          <RefreshCw size={16} />
+          <span>Retry</span>
+        </button>
+      </div>
+    );
+  }
+
+  const activeIsFavorite = activeChannel ? favoriteSet.has(activeChannel.id) : false;
 
   return (
     <div className="livetv-page page-enter">
@@ -80,27 +276,121 @@ const LiveTV = () => {
         <div className="player-container glass-panel">
           {activeChannel ? (
             <>
-              <h2 className="channel-title">{activeChannel.name}</h2>
-              <div className="video-wrapper">
-                <video ref={videoRef} controls></video>
+              <div className="livetv-player-header">
+                <div className="livetv-title-group">
+                  <span className="server-live-dot" />
+                  <h2 className="channel-title" style={{ marginBottom: 0 }}>
+                    {activeChannel.name}
+                  </h2>
+                  {activeChannel.urls.length > 1 && (
+                    <span className="livetv-source-chip">
+                      Source {streamIndex + 1}/{activeChannel.urls.length}
+                    </span>
+                  )}
+                </div>
+                <div className="livetv-header-actions">
+                  <button
+                    type="button"
+                    className={`player-tool-pill livetv-fav-header-btn ${
+                      activeIsFavorite ? 'active' : ''
+                    }`}
+                    onClick={() => toggleFavoriteChannel(activeChannel.id)}
+                    aria-label={
+                      activeIsFavorite
+                        ? `Unpin ${activeChannel.name} from favorites`
+                        : `Pin ${activeChannel.name} to favorites`
+                    }
+                    aria-pressed={activeIsFavorite}
+                  >
+                    <Star
+                      size={13}
+                      fill={activeIsFavorite ? '#facc15' : 'none'}
+                      color={activeIsFavorite ? '#facc15' : 'currentColor'}
+                    />
+                    <span>{activeIsFavorite ? 'Pinned' : 'Pin'}</span>
+                  </button>
+                  {activeChannel.urls.length > 1 && (
+                    <button
+                      type="button"
+                      className="player-tool-pill"
+                      onClick={() =>
+                        setStreamIndex((streamIndex + 1) % activeChannel.urls.length)
+                      }
+                    >
+                      <RefreshCw size={13} />
+                      <span>Switch Source</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="video-wrapper" style={{ position: 'relative' }}>
+                <video ref={videoRef} controls playsInline />
+                {streamStatus === 'loading' && (
+                  <div className="livetv-overlay">
+                    <div className="loading-spinner" />
+                    <p>Connecting to stream...</p>
+                  </div>
+                )}
+                {streamStatus === 'error' && (
+                  <div className="livetv-overlay">
+                    <AlertCircle size={36} color="var(--primary)" />
+                    <p>Stream offline or blocked by broadcaster.</p>
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={retryStream}
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem' }}
+                    >
+                      <RefreshCw size={15} />
+                      <span>Retry Stream</span>
+                    </button>
+                  </div>
+                )}
               </div>
             </>
           ) : (
-            <div className="placeholder-text">
-              Select a channel to start watching
+            <div className="placeholder-text" style={{ flexDirection: 'column', gap: '0.75rem' }}>
+              <Tv size={42} style={{ opacity: 0.35 }} />
+              <p>Select a channel to start watching</p>
             </div>
           )}
         </div>
 
         {/* Channel List */}
         <aside className="channel-list glass-panel">
-          <h2 style={{ marginBottom: '0.75rem', fontSize: '1.3rem' }}>Channels</h2>
-          
-          {/* Category Chips — scrollable horizontal */}
+          <div className="livetv-sidebar-top">
+            <h2 style={{ fontSize: '1.25rem', margin: 0 }}>Channels</h2>
+            <span className="server-online-count">{filteredChannels.length}</span>
+          </div>
+
+          <div className="livetv-search-box">
+            <Search size={15} color="var(--text-muted)" />
+            <input
+              type="text"
+              placeholder="Search channels..."
+              aria-label="Search channels"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                className="livetv-search-clear"
+                onClick={() => setSearchQuery('')}
+                aria-label="Clear channel search"
+              >
+                <X size={14} />
+              </button>
+            )}
+          </div>
+
+          {/* Category Chips */}
           <div className="category-chips">
-            {categories.map(cat => (
+            {categories.map((cat) => (
               <button
                 key={cat}
+                type="button"
                 className={`category-chip ${selectedCategory === cat ? 'active' : ''}`}
                 onClick={() => setSelectedCategory(cat)}
               >
@@ -110,16 +400,67 @@ const LiveTV = () => {
           </div>
 
           <div className="channel-buttons">
-            {filteredChannels.map(c => (
-              <button 
-                key={c.id || c.name} 
-                className={`btn channel-btn ${activeChannel?.name === c.name ? 'active' : ''}`}
-                onClick={() => playChannel(c)}
+            {filteredChannels.map((c, idx) => {
+              const isFav = favoriteSet.has(c.id);
+              const isActive = activeChannel?.id === c.id;
+              return (
+                <div
+                  key={`${c.id}-${idx}`}
+                  className={`channel-row ${isActive ? 'active' : ''}`}
+                >
+                  <button
+                    type="button"
+                    className={`btn channel-btn ${isActive ? 'active' : ''}`}
+                    onClick={() => selectChannel(c)}
+                  >
+                    {c.logo ? (
+                      <img
+                        src={c.logo}
+                        alt=""
+                        className="channel-logo"
+                        loading="lazy"
+                        onError={(e) => {
+                          e.currentTarget.style.display = 'none';
+                        }}
+                      />
+                    ) : (
+                      <Radio size={14} style={{ opacity: 0.6, flexShrink: 0 }} />
+                    )}
+                    <span className="channel-name-text">{c.name}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`channel-fav-btn ${isFav ? 'favorited' : ''}`}
+                    onClick={() => toggleFavoriteChannel(c.id)}
+                    aria-label={
+                      isFav
+                        ? `Remove ${c.name} from favorites`
+                        : `Add ${c.name} to favorites`
+                    }
+                    aria-pressed={isFav}
+                    title={isFav ? 'Remove from favorites' : 'Pin to favorites'}
+                  >
+                    <Star
+                      size={14}
+                      fill={isFav ? '#facc15' : 'none'}
+                      color={isFav ? '#facc15' : 'currentColor'}
+                    />
+                  </button>
+                </div>
+              );
+            })}
+            {filteredChannels.length === 0 && (
+              <p
+                style={{
+                  color: 'var(--text-muted)',
+                  textAlign: 'center',
+                  padding: '1rem',
+                  fontSize: '0.88rem',
+                }}
               >
-                {c.name}
-              </button>
-            ))}
-            {filteredChannels.length === 0 && <p style={{ color: 'var(--text-muted)', textAlign: 'center', padding: '1rem' }}>No channels found.</p>}
+                No matching channels.
+              </p>
+            )}
           </div>
         </aside>
       </div>

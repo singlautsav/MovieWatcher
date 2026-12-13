@@ -1,17 +1,48 @@
-import { useEffect, useState, useRef } from 'react';
+import { useEffect, useState, useRef, useMemo, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { getDetails, getSeasonDetails } from '../services/tmdb';
-import { ChevronDown, Plus, Check, Star, Server, X, CheckCircle2, Play, SkipForward, Film, Tv, Maximize2, Share2 } from 'lucide-react';
-import { useUser } from '../context/UserContext';
+import {
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Check,
+  Star,
+  Server,
+  X,
+  CheckCircle2,
+  Play,
+  SkipForward,
+  Film,
+  Tv,
+  Maximize2,
+  Share2,
+  RefreshCw,
+  Plus,
+  AlertCircle,
+  RotateCcw,
+  Home,
+} from 'lucide-react';
+import { useUser } from '../context/userContext';
 import MovieCard from '../components/MovieCard';
 import TrailerModal from '../components/TrailerModal';
 import ShareModal from '../components/ShareModal';
+import {
+  STREAM_PROVIDERS,
+  getAvailableProviders,
+  probeAllProvidersClientSide,
+} from '../services/providers';
 
-import { STREAM_PROVIDERS } from '../services/providers';
+const parsePositiveInt = (value) => {
+  if (value == null || value === '') return null;
+  const num = Number(value);
+  return Number.isInteger(num) && num >= 1 ? num : null;
+};
 
 const useIsMobile = () => {
-  const [isMobile, setIsMobile] = useState(typeof window !== 'undefined' ? window.innerWidth <= 600 : false);
+  const [isMobile, setIsMobile] = useState(
+    typeof window !== 'undefined' ? window.innerWidth <= 600 : false
+  );
   useEffect(() => {
     let timeoutId = null;
     const handler = () => {
@@ -31,22 +62,48 @@ const useIsMobile = () => {
 
 const Player = () => {
   const { type, id } = useParams();
+  const mediaType = type === 'tv' ? 'tv' : 'movie';
+  const mediaKey = `${mediaType}:${id}`;
+  const [searchParams, setSearchParams] = useSearchParams();
   const isMobile = useIsMobile();
+
+  const {
+    markWatched,
+    getWatchedProgress,
+    toggleWatchlist,
+    isInWatchlist,
+    rateTitle,
+    getTitleRating,
+  } = useUser();
+
   const [details, setDetails] = useState(null);
-  
+  const [detailsError, setDetailsError] = useState(false);
+  const [detailsRetryCount, setDetailsRetryCount] = useState(0);
+
+  const [season, setSeason] = useState(1);
+  const [episode, setEpisode] = useState(1);
+  const [resolvedMediaKey, setResolvedMediaKey] = useState(null);
+
+  const [seasonData, setSeasonData] = useState(null);
+  const [seasonLoading, setSeasonLoading] = useState(false);
+  const [seasonError, setSeasonError] = useState(false);
+  const [seasonRetryCount, setSeasonRetryCount] = useState(0);
+
   const [selectedServerName, setSelectedServerName] = useState(() => {
     try {
       return localStorage.getItem('preferredServer') || '';
-    } catch(e) {
+    } catch {
       return '';
     }
   });
-  const [season, setSeason] = useState(1);
-  const [episode, setEpisode] = useState(1);
-  const [seasonData, setSeasonData] = useState(null);
-  
-  const { markWatched, getWatchedProgress } = useUser();
-  const progress = getWatchedProgress(id);
+  const [serverAdFilter, setServerAdFilter] = useState('all'); // 'all' | 'clean' | 'low'
+  const [serverStatuses, setServerStatuses] = useState({});
+  const [probing, setProbing] = useState(false);
+  const manualServerPickRef = useRef(false);
+  const autoFailoverEpisodeRef = useRef('');
+
+  const [iframeLoaded, setIframeLoaded] = useState(false);
+  const [showSlowHelper, setShowSlowHelper] = useState(false);
 
   const [serverDropdownOpen, setServerDropdownOpen] = useState(false);
   const dropdownRef = useRef(null);
@@ -63,6 +120,15 @@ const Player = () => {
   const isMiniPlayerRef = useRef(false);
   const miniDismissedRef = useRef(false);
 
+  const searchParamsRef = useRef(searchParams);
+  searchParamsRef.current = searchParams;
+  const setSearchParamsRef = useRef(setSearchParams);
+  setSearchParamsRef.current = setSearchParams;
+  const getWatchedProgressRef = useRef(getWatchedProgress);
+  getWatchedProgressRef.current = getWatchedProgress;
+
+  const progress = getWatchedProgress(id);
+
   useEffect(() => {
     isMiniPlayerRef.current = isMiniPlayer;
   }, [isMiniPlayer]);
@@ -71,19 +137,37 @@ const Player = () => {
     miniDismissedRef.current = miniDismissed;
   }, [miniDismissed]);
 
-  // Exit theater mode on Escape key
-  useEffect(() => {
-    const handleKeyDown = (e) => {
-      if (e.key === 'Escape' && theaterMode) {
-        setTheaterMode(false);
+  const syncTvQueryParams = useCallback(
+    (nextSeason, nextEpisode) => {
+      if (mediaType !== 'tv') return;
+      const current = searchParamsRef.current;
+      if (
+        current.get('s') === String(nextSeason) &&
+        current.get('e') === String(nextEpisode)
+      ) {
+        return;
       }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [theaterMode]);
+      const updated = new URLSearchParams(current);
+      updated.set('s', String(nextSeason));
+      updated.set('e', String(nextEpisode));
+      setSearchParamsRef.current(updated, { replace: true });
+    },
+    [mediaType]
+  );
+
+  const syncTvQueryParamsRef = useRef(syncTvQueryParams);
+  syncTvQueryParamsRef.current = syncTvQueryParams;
+
+  const selectTvPosition = useCallback(
+    (nextSeason, nextEpisode) => {
+      setSeason(nextSeason);
+      setEpisode(nextEpisode);
+      syncTvQueryParams(nextSeason, nextEpisode);
+    },
+    [syncTvQueryParams]
+  );
 
   // High-performance, hysteresis-protected Sticky Mini-Player scroll handler
-  // Eliminates layout thrashing and prevents browser freeze/unresponsiveness
   useEffect(() => {
     let ticking = false;
 
@@ -91,14 +175,12 @@ const Player = () => {
       if (!ticking) {
         window.requestAnimationFrame(() => {
           const scrollY = window.scrollY || window.pageYOffset;
-          // Only trigger mini-player after scrolling well past the video (> 480px)
           if (scrollY > 480) {
             if (!isMiniPlayerRef.current && !miniDismissedRef.current) {
               isMiniPlayerRef.current = true;
               setIsMiniPlayer(true);
             }
           } else if (scrollY < 220) {
-            // Only deactivate mini-player when scrolling back near top (< 220px)
             if (isMiniPlayerRef.current) {
               isMiniPlayerRef.current = false;
               setIsMiniPlayer(false);
@@ -127,35 +209,28 @@ const Player = () => {
   useEffect(() => {
     setIsOverviewExpanded(false);
     setSynopsisTab('episode');
-  }, [type, id, season, episode]);
+  }, [mediaType, id, season, episode]);
 
-  // Close dropdown on outside click or Escape
+  // Close server dropdown on outside click
   useEffect(() => {
     const handleClickOutside = (event) => {
-      // If clicking inside the mobile sheet or dropdown menu/trigger, do not close via outside-click
-      if (event.target.closest && (
-        event.target.closest('.server-dropdown-menu') || 
-        event.target.closest('.server-modal-root') || 
-        event.target.closest('.server-dropdown-trigger')
-      )) {
+      if (
+        event.target.closest &&
+        (event.target.closest('.server-dropdown-menu') ||
+          event.target.closest('.server-modal-root') ||
+          event.target.closest('.server-dropdown-trigger'))
+      ) {
         return;
       }
       if (dropdownRef.current && !dropdownRef.current.contains(event.target)) {
         setServerDropdownOpen(false);
       }
     };
-    const handleKeyDown = (event) => {
-      if (event.key === 'Escape') {
-        setServerDropdownOpen(false);
-      }
-    };
     if (serverDropdownOpen) {
       document.addEventListener('mousedown', handleClickOutside);
-      document.addEventListener('keydown', handleKeyDown);
     }
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
-      document.removeEventListener('keydown', handleKeyDown);
     };
   }, [serverDropdownOpen]);
 
@@ -163,109 +238,594 @@ const Player = () => {
   useEffect(() => {
     if (serverDropdownOpen && isMobile) {
       document.body.style.overflow = 'hidden';
-    } else {
+    } else if (!trailerModalOpen && !shareModalOpen) {
       document.body.style.overflow = '';
     }
     return () => {
-      document.body.style.overflow = '';
-    };
-  }, [serverDropdownOpen, isMobile]);
-
-
-  useEffect(() => {
-    getDetails(type, id).then(data => {
-      setDetails(data);
-      if (type === 'tv' && progress) {
-        setSeason(progress.season || 1);
-        setEpisode(progress.episode || 1);
+      if (!trailerModalOpen && !shareModalOpen) {
+        document.body.style.overflow = '';
       }
+    };
+  }, [serverDropdownOpen, isMobile, trailerModalOpen, shareModalOpen]);
+
+  // Cross-title state isolation, synchronous TV episode resolution & details fetch
+  useEffect(() => {
+    const controller = new AbortController();
+    let cancelled = false;
+
+    manualServerPickRef.current = false;
+    autoFailoverEpisodeRef.current = '';
+    setDetails(null);
+    setDetailsError(false);
+    setSeasonData(null);
+    setSeasonError(false);
+    setServerStatuses({});
+    setProbing(false);
+    setIframeLoaded(false);
+    setShowSlowHelper(false);
+
+    if (mediaType === 'tv') {
+      const currentParams = searchParamsRef.current;
+      const urlSeason = parsePositiveInt(currentParams.get('s'));
+      const urlEpisode = parsePositiveInt(currentParams.get('e'));
+      const savedProgress = getWatchedProgressRef.current(id);
+      const savedSeason = parsePositiveInt(savedProgress?.season);
+      const savedEpisode = parsePositiveInt(savedProgress?.episode);
+
+      const initialSeason = urlSeason || savedSeason || 1;
+      let initialEpisode = 1;
+      if (urlEpisode) {
+        initialEpisode = urlEpisode;
+      } else if (!urlSeason && savedEpisode) {
+        initialEpisode = savedEpisode;
+      } else if (urlSeason && savedSeason === urlSeason && savedEpisode) {
+        initialEpisode = savedEpisode;
+      }
+
+      setSeason(initialSeason);
+      setEpisode(initialEpisode);
+      setResolvedMediaKey(mediaKey);
+      syncTvQueryParamsRef.current(initialSeason, initialEpisode);
+    } else {
+      setSeason(1);
+      setEpisode(1);
+      setResolvedMediaKey(mediaKey);
+    }
+
+    getDetails(mediaType, id, { signal: controller.signal })
+      .then((data) => {
+        if (cancelled || controller.signal.aborted) return;
+        if (!data) {
+          setDetails(null);
+          setDetailsError(true);
+          return;
+        }
+        setDetails(data);
+        setDetailsError(false);
+      })
+      .catch(() => {
+        if (cancelled || controller.signal.aborted) return;
+        setDetails(null);
+        setDetailsError(true);
+      });
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [mediaType, id, mediaKey, detailsRetryCount]);
+
+  // Fetch TV season details with AbortController & explicit error/retry state
+  useEffect(() => {
+    if (mediaType !== 'tv' || !details || String(details.id) !== String(id)) return;
+    if (resolvedMediaKey !== mediaKey) return;
+
+    const controller = new AbortController();
+    let cancelled = false;
+    setSeasonData(null);
+    setSeasonLoading(true);
+    setSeasonError(false);
+
+    getSeasonDetails(id, season, { signal: controller.signal })
+      .then((data) => {
+        if (cancelled || controller.signal.aborted) return;
+        if (!data) {
+          setSeasonData(null);
+          setSeasonError(true);
+        } else {
+          setSeasonData(data);
+          setSeasonError(false);
+        }
+      })
+      .catch(() => {
+        if (cancelled || controller.signal.aborted) return;
+        setSeasonData(null);
+        setSeasonError(true);
+      })
+      .finally(() => {
+        if (!cancelled && !controller.signal.aborted) {
+          setSeasonLoading(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [mediaType, id, mediaKey, resolvedMediaKey, season, details, seasonRetryCount]);
+
+  // Save to Continue Watching history ONLY after details for active (type, id) load & TV pos resolves
+  useEffect(() => {
+    if (!details || String(details.id) !== String(id)) return;
+    if (resolvedMediaKey !== mediaKey) return;
+
+    if (mediaType === 'tv') {
+      markWatched(details, 'tv', season, episode);
+    } else {
+      markWatched(details, 'movie', null, null);
+    }
+  }, [details, id, mediaType, mediaKey, resolvedMediaKey, season, episode, markWatched]);
+
+  const imdbId = details?.imdb_id || details?.external_ids?.imdb_id || null;
+  const activeSeasonParam = mediaType === 'tv' ? season : null;
+  const activeEpisodeParam = mediaType === 'tv' ? episode : null;
+
+  // Advisory non-blocking client-side probe of stream providers
+  useEffect(() => {
+    if (!details || String(details.id) !== String(id)) return;
+    if (resolvedMediaKey !== mediaKey) return;
+
+    const controller = new AbortController();
+    let cancelled = false;
+    setServerStatuses({});
+    setProbing(true);
+
+    probeAllProvidersClientSide({
+      type: mediaType,
+      id,
+      imdbId,
+      season: activeSeasonParam,
+      episode: activeEpisodeParam,
+      signal: controller.signal,
+      onResult: (provider, result) => {
+        if (cancelled || controller.signal.aborted) return;
+        setServerStatuses((prev) => ({
+          ...prev,
+          [provider.name]: result,
+        }));
+      },
+    })
+      .finally(() => {
+        if (!cancelled && !controller.signal.aborted) {
+          setProbing(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [details, mediaType, id, mediaKey, resolvedMediaKey, imdbId, activeSeasonParam, activeEpisodeParam]);
+
+  const availableProviders = useMemo(() => getAvailableProviders(imdbId), [imdbId]);
+
+  const workingProviders = useMemo(() => {
+    return [...availableProviders].sort((a, b) => {
+      const aOff = serverStatuses[a.name]?.ok === false ? 1 : 0;
+      const bOff = serverStatuses[b.name]?.ok === false ? 1 : 0;
+      return aOff - bOff;
     });
-  }, [type, id]);
+  }, [availableProviders, serverStatuses]);
 
-  useEffect(() => {
-    if (type === 'tv' && details) {
-      getSeasonDetails(id, season).then(data => setSeasonData(data));
+  const filteredProviders = useMemo(() => {
+    if (serverAdFilter === 'all') return workingProviders;
+    if (serverAdFilter === 'clean') {
+      return workingProviders.filter((p) => p.adLevel === 'clean');
     }
-  }, [type, id, season, details]);
+    return workingProviders.filter((p) => p.adLevel === 'clean' || p.adLevel === 'low');
+  }, [workingProviders, serverAdFilter]);
 
-  // Automatically save to "Continue Watching" history when media loads
+  const reachableProvidersCount = useMemo(
+    () => workingProviders.filter((p) => serverStatuses[p.name]?.ok === true).length,
+    [workingProviders, serverStatuses]
+  );
+
+  const serverCountLabel =
+    reachableProvidersCount > 0
+      ? `${reachableProvidersCount} Reachable`
+      : `${workingProviders.length} Available`;
+
+  const currentProvider = useMemo(
+    () =>
+      (selectedServerName &&
+        workingProviders.find(
+          (p) => p.name === selectedServerName || p.id === selectedServerName
+        )) ||
+      workingProviders[0],
+    [selectedServerName, workingProviders]
+  );
+
+  const iframeSrc = useMemo(() => {
+    if (!details || !currentProvider) return '';
+    return currentProvider.getUrl(
+      mediaType,
+      id,
+      imdbId,
+      activeSeasonParam,
+      activeEpisodeParam
+    );
+  }, [details, currentProvider, mediaType, id, imdbId, activeSeasonParam, activeEpisodeParam]);
+
+  // Auto-failover triggers at most once per title/episode when active server fails reachability
+  // while a higher-tier reachable server exists and user hasn't manually picked a server
   useEffect(() => {
-    if (details) {
-      markWatched(details, type, season, episode);
-    }
-  }, [details, type, season, episode]);
+    if (!details || manualServerPickRef.current) return;
+    const episodeKey = `${mediaType}-${id}-${activeSeasonParam ?? 'm'}-${activeEpisodeParam ?? 'm'}`;
+    if (autoFailoverEpisodeRef.current === episodeKey) return;
 
-  if (!details) {
+    const activeName = currentProvider?.name;
+    if (activeName && serverStatuses[activeName]?.ok === false) {
+      const bestReachable = availableProviders.find((p) => serverStatuses[p.name]?.ok === true);
+      if (bestReachable && bestReachable.name !== activeName) {
+        autoFailoverEpisodeRef.current = episodeKey;
+        setSelectedServerName(bestReachable.name);
+      }
+    }
+  }, [
+    details,
+    mediaType,
+    id,
+    activeSeasonParam,
+    activeEpisodeParam,
+    currentProvider,
+    serverStatuses,
+    availableProviders,
+  ]);
+
+  // Reset iframeLoaded + start 7000ms slow-load helper timer whenever iframeSrc changes
+  useEffect(() => {
+    if (!iframeSrc) return;
+    setIframeLoaded(false);
+    setShowSlowHelper(false);
+
+    const timer = setTimeout(() => {
+      setShowSlowHelper(true);
+    }, 7000);
+
+    return () => clearTimeout(timer);
+  }, [iframeSrc]);
+
+  const handleServerSelect = useCallback((serverName) => {
+    manualServerPickRef.current = true;
+    setSelectedServerName(serverName);
+    setShowSlowHelper(false);
+    try {
+      localStorage.setItem('preferredServer', serverName);
+    } catch {
+      // Ignore localStorage write errors
+    }
+  }, []);
+
+  const handleNextServer = useCallback(() => {
+    const reachable = workingProviders.filter((p) => serverStatuses[p.name]?.ok !== false);
+    const pool = reachable.length > 1 ? reachable : workingProviders;
+    if (pool.length <= 1) return;
+    const idx = pool.findIndex((p) => p.name === currentProvider?.name);
+    const next = pool[(idx + 1) % pool.length];
+    handleServerSelect(next.name);
+  }, [workingProviders, serverStatuses, currentProvider, handleServerSelect]);
+
+  // Compute valid seasons and Prev / Next episode targets (including season rollover)
+  const validSeasons = useMemo(() => {
+    if (!details?.seasons) return [];
+    return details.seasons
+      .filter((s) => s.season_number > 0)
+      .sort((a, b) => a.season_number - b.season_number);
+  }, [details]);
+
+  const episodeNavigation = useMemo(() => {
+    if (
+      mediaType !== 'tv' ||
+      seasonLoading ||
+      !Array.isArray(seasonData?.episodes) ||
+      seasonData.episodes.length === 0 ||
+      (seasonData.season_number != null && Number(seasonData.season_number) !== Number(season))
+    ) {
+      return { prev: null, next: null };
+    }
+
+    const episodes = seasonData.episodes;
+    const currentIdx = episodes.findIndex((e) => e.episode_number === episode);
+    const seasonIdx = validSeasons.findIndex((s) => s.season_number === season);
+
+    let nextTarget = null;
+    if (currentIdx !== -1 && currentIdx < episodes.length - 1) {
+      const nextEpObj = episodes[currentIdx + 1];
+      nextTarget = {
+        season,
+        episode: nextEpObj.episode_number,
+        epObj: nextEpObj,
+        isNextSeason: false,
+      };
+    } else if (seasonIdx !== -1 && seasonIdx < validSeasons.length - 1) {
+      const nextSeasonObj = validSeasons[seasonIdx + 1];
+      if (nextSeasonObj.episode_count == null || nextSeasonObj.episode_count > 0) {
+        nextTarget = {
+          season: nextSeasonObj.season_number,
+          episode: 1,
+          epObj: null,
+          isNextSeason: true,
+        };
+      }
+    }
+
+    let prevTarget = null;
+    if (currentIdx > 0) {
+      prevTarget = {
+        season,
+        episode: episodes[currentIdx - 1].episode_number,
+        isPrevSeason: false,
+      };
+    } else if (currentIdx === -1 && episode > 1) {
+      prevTarget = {
+        season,
+        episode: episode - 1,
+        isPrevSeason: false,
+      };
+    } else if (seasonIdx > 0) {
+      const prevSeasonObj = validSeasons[seasonIdx - 1];
+      prevTarget = {
+        season: prevSeasonObj.season_number,
+        episode:
+          Number.isInteger(prevSeasonObj.episode_count) && prevSeasonObj.episode_count >= 1
+            ? prevSeasonObj.episode_count
+            : null,
+        isPrevSeason: true,
+      };
+    }
+
+    return { prev: prevTarget, next: nextTarget };
+  }, [mediaType, seasonLoading, seasonData, episode, validSeasons, season]);
+
+  const handleNextEpisode = useCallback(() => {
+    if (mediaType !== 'tv' || !episodeNavigation.next) return;
+    selectTvPosition(episodeNavigation.next.season, episodeNavigation.next.episode);
+  }, [mediaType, episodeNavigation.next, selectTvPosition]);
+
+  const handlePrevEpisode = useCallback(async () => {
+    if (mediaType !== 'tv' || !episodeNavigation.prev) return;
+    const target = episodeNavigation.prev;
+    if (target.episode != null) {
+      selectTvPosition(target.season, target.episode);
+      return;
+    }
+    const prevSeasonData = await getSeasonDetails(id, target.season);
+    const lastEp =
+      prevSeasonData?.episodes?.[prevSeasonData.episodes.length - 1]?.episode_number || 1;
+    selectTvPosition(target.season, lastEp);
+  }, [mediaType, episodeNavigation.prev, id, selectTvPosition]);
+
+  // Keyboard shortcuts (t: Theater, n: Next Server, [/]: Prev/Next Episode, Escape: exit)
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        if (serverDropdownOpen) setServerDropdownOpen(false);
+        if (theaterMode) setTheaterMode(false);
+        return;
+      }
+
+      const target = e.target;
+      const tag = target?.tagName;
+      if (
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        target?.isContentEditable
+      ) {
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+      const lower = e.key.toLowerCase();
+      if (lower === 't') {
+        e.preventDefault();
+        setTheaterMode((prev) => !prev);
+      } else if (lower === 'n') {
+        e.preventDefault();
+        handleNextServer();
+      } else if (e.key === '[' && mediaType === 'tv') {
+        e.preventDefault();
+        handlePrevEpisode();
+      } else if (e.key === ']' && mediaType === 'tv') {
+        e.preventDefault();
+        handleNextEpisode();
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [
+    serverDropdownOpen,
+    theaterMode,
+    mediaType,
+    handleNextServer,
+    handlePrevEpisode,
+    handleNextEpisode,
+  ]);
+
+  if (detailsError) {
     return (
-      <div className="player-page page-enter" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: '60vh' }}>
-        <div className="loading-spinner" />
-        <p style={{ color: 'var(--text-muted)', marginTop: '1rem', fontSize: '0.95rem' }}>Loading Media Details...</p>
+      <div className="player-page page-enter">
+        <div className="error-state-panel glass-panel" role="alert">
+          <AlertCircle size={42} color="var(--primary)" />
+          <h2>Could not load media details</h2>
+          <p>We couldn&apos;t fetch this title from TMDB right now. Check your connection and try again.</p>
+          <div className="home-error-actions">
+            <button
+              type="button"
+              className="btn"
+              onClick={() => setDetailsRetryCount((c) => c + 1)}
+            >
+              <RotateCcw size={16} />
+              <span>Retry</span>
+            </button>
+            <Link to="/" className="home-error-secondary">
+              <Home size={16} />
+              <span>Back to Home</span>
+            </Link>
+          </div>
+        </div>
       </div>
     );
   }
 
-  const imdbId = details.imdb_id || details.external_ids?.imdb_id;
-  const workingProviders = STREAM_PROVIDERS.filter(p => !p.reqImdb || imdbId);
-  const currentProvider = (selectedServerName && workingProviders.find(p => p.name === selectedServerName)) || workingProviders[0];
-  const iframeSrc = currentProvider ? currentProvider.getUrl(type, id, imdbId, season, episode) : '';
-
-
-  // Calculate next episode for floating button
-  let nextEp = null;
-  if (type === 'tv' && seasonData?.episodes && progress) {
-    const currentEpIndex = seasonData.episodes.findIndex(e => e.episode_number === episode);
-    if (currentEpIndex !== -1 && currentEpIndex < seasonData.episodes.length - 1) {
-      nextEp = seasonData.episodes[currentEpIndex + 1];
-    }
+  if (!details || String(details.id) !== String(id)) {
+    return (
+      <div
+        className="player-page page-enter"
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          justifyContent: 'center',
+          minHeight: '60vh',
+        }}
+      >
+        <div className="loading-spinner" />
+        <p style={{ color: 'var(--text-muted)', marginTop: '1rem', fontSize: '0.95rem' }}>
+          Loading Media Details...
+        </p>
+      </div>
+    );
   }
 
-  const handleServerSelect = (serverName) => {
-    setSelectedServerName(serverName);
-    try {
-      localStorage.setItem('preferredServer', serverName);
-    } catch(err) {}
-  };
-
-
-
-  const releaseYear = (details?.release_date || details?.first_air_date)
-    ? new Date(details.release_date || details.first_air_date).getFullYear()
-    : null;
+  const releaseYear =
+    details?.release_date || details?.first_air_date
+      ? new Date(details.release_date || details.first_air_date).getFullYear()
+      : null;
 
   const runtimeStr = details?.runtime
     ? `${Math.floor(details.runtime / 60)}h ${details.runtime % 60}m`
     : null;
 
   const ratingStr = details?.vote_average ? details.vote_average.toFixed(1) : null;
-  const genresStr = details?.genres?.slice(0, 2).map(g => g.name).join(' • ');
+  const genresStr = details?.genres?.slice(0, 2).map((g) => g.name).join(' • ');
 
-  const currentEp = seasonData?.episodes?.find(e => e.episode_number === episode);
+  const currentEp = seasonData?.episodes?.find((e) => e.episode_number === episode);
+  const savedInWatchlist = isInWatchlist(details.id);
+  const personalRating = getTitleRating(details.id);
+
+  // Watched episode status using watchedEpisodes array (fallback to legacy season/episode)
+  const hasWatchedArray = Array.isArray(progress?.watchedEpisodes);
+  const isEpisodeWatched = (epNum) => {
+    if (hasWatchedArray) {
+      return progress.watchedEpisodes.includes(`${season}-${epNum}`);
+    }
+    return Boolean(
+      progress &&
+        (progress.season > season ||
+          (progress.season === season && progress.episode >= epNum))
+    );
+  };
 
   // Synopsis metadata
-  const castMembers = details?.credits?.cast?.slice(0, 5).map(c => c.name).join(', ');
-  const director = details?.credits?.crew?.find(c => c.job === 'Director')?.name;
-  const creator = details?.created_by?.map(c => c.name).join(', ');
-  const activeOverviewText = type === 'tv'
-    ? (synopsisTab === 'episode' ? (currentEp?.overview || details?.overview) : details?.overview)
-    : details?.overview;
+  const castMembers = details?.credits?.cast?.slice(0, 5).map((c) => c.name).join(', ');
+  const director = details?.credits?.crew?.find((c) => c.job === 'Director')?.name;
+  const creator = details?.created_by?.map((c) => c.name).join(', ');
+  const activeOverviewText =
+    mediaType === 'tv'
+      ? synopsisTab === 'episode'
+        ? currentEp?.overview || details?.overview
+        : details?.overview
+      : details?.overview;
 
-  const trailerVideo = details?.videos?.results?.find(
-    v => v.site === 'YouTube' && v.type === 'Trailer'
-  ) || details?.videos?.results?.find(
-    v => v.site === 'YouTube'
-  );
+  const trailerVideo =
+    details?.videos?.results?.find((v) => v.site === 'YouTube' && v.type === 'Trailer') ||
+    details?.videos?.results?.find((v) => v.site === 'YouTube');
   const trailerKey = trailerVideo?.key || null;
+
+  const renderServerOption = (p, iconSize) => {
+    const isCurrent = p.name === currentProvider?.name;
+    const status = serverStatuses[p.name];
+    const isReachable = status?.ok === true;
+    const isUnreachable = status?.ok === false;
+    return (
+      <button
+        key={p.name}
+        type="button"
+        className={`server-menu-item ${isCurrent ? 'selected' : ''} ${isUnreachable ? 'offline' : ''}`}
+        onClick={(e) => {
+          e.stopPropagation();
+          handleServerSelect(p.name);
+          setServerDropdownOpen(false);
+        }}
+        role="option"
+        aria-selected={isCurrent}
+      >
+        <div className="server-item-left">
+          <span
+            className={`server-status-dot ${
+              isCurrent ? 'active' : isReachable ? 'online' : isUnreachable ? 'offline' : ''
+            }`}
+          />
+          <span className="server-item-name">{p.name}</span>
+          {p.badge && (
+            <span className={`server-ad-badge ${p.adLevel || 'clean'}`}>{p.badge}</span>
+          )}
+          {p.tag && !isUnreachable && (
+            <span className={p.tag === 'Fast' ? 'server-tag-fast' : 'server-tag-hd'}>
+              {p.tag}
+            </span>
+          )}
+          {isUnreachable && <span className="server-offline-tag">Unreachable</span>}
+        </div>
+        {isCurrent ? (
+          <div className="server-item-active-pill">
+            <Check size={iconSize} />
+            <span>Active</span>
+          </div>
+        ) : isReachable && status?.ms != null ? (
+          <span className="server-latency">{status.ms}ms</span>
+        ) : null}
+      </button>
+    );
+  };
+
+  const renderAdFilterTabs = () => (
+    <div className="server-ad-filter-bar" role="group" aria-label="Filter servers by ad level">
+      {[
+        { id: 'all', label: 'All' },
+        { id: 'clean', label: '✨ No Ads' },
+        { id: 'low', label: '🛡️ Low Ads+' },
+      ].map((tab) => (
+        <button
+          key={tab.id}
+          type="button"
+          className={`server-ad-filter-pill ${serverAdFilter === tab.id ? 'active' : ''}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            setServerAdFilter(tab.id);
+          }}
+        >
+          {tab.label}
+        </button>
+      ))}
+    </div>
+  );
+
+  const iframeKey = `${mediaType}-${id}-${activeSeasonParam ?? 'm'}-${activeEpisodeParam ?? 'm'}-${currentProvider?.id || currentProvider?.name || 'default'}`;
 
   return (
     <div className={`player-page page-enter ${theaterMode ? 'theater-active' : ''}`}>
       {theaterMode && (
-        <div 
-          className="theater-backdrop" 
+        <div
+          className="theater-backdrop"
           onClick={() => setTheaterMode(false)}
           title="Click to Exit Theater Mode"
         />
       )}
-      {/* 2-Row Player Header: Row 1 Title & Server, Row 2 Badges */}
+
+      {/* 2-Row Player Header: Row 1 Title & Server, Row 2 Badges & Action Toolbar */}
       <div className="player-header glass-panel">
         {/* ROW 1: Title on Left, Server Dropdown on Right */}
         <div className="player-header-top">
@@ -275,11 +835,12 @@ const Player = () => {
 
           {/* Server Dropdown Selector on Right */}
           <div className="server-dropdown-wrapper" ref={dropdownRef}>
-            <button 
+            <button
               className={`server-dropdown-trigger ${serverDropdownOpen ? 'active' : ''}`}
-              onClick={() => setServerDropdownOpen(prev => !prev)}
+              onClick={() => setServerDropdownOpen((prev) => !prev)}
               aria-expanded={serverDropdownOpen}
               aria-haspopup="listbox"
+              aria-label={`Server selector, active ${currentProvider?.name || 'Server 1'}`}
               type="button"
             >
               <div className="server-trigger-content">
@@ -292,21 +853,28 @@ const Player = () => {
                 )}
               </div>
               <div className="server-trigger-badge-wrap">
-                <span className="server-online-count">{workingProviders.length} Online</span>
-                <ChevronDown size={14} className={`server-chevron ${serverDropdownOpen ? 'open' : ''}`} />
+                <span className="server-online-count">{serverCountLabel}</span>
+                <ChevronDown
+                  size={14}
+                  className={`server-chevron ${serverDropdownOpen ? 'open' : ''}`}
+                />
               </div>
             </button>
 
             {/* Dropdown Menu (Desktop) / Bottom Sheet Modal (Mobile) */}
-            {serverDropdownOpen && (
-              isMobile ? (
+            {serverDropdownOpen &&
+              (isMobile ? (
                 createPortal(
                   <div className="server-modal-root">
-                    <div 
-                      className="server-dropdown-backdrop" 
-                      onClick={() => setServerDropdownOpen(false)} 
+                    <div
+                      className="server-dropdown-backdrop"
+                      onClick={() => setServerDropdownOpen(false)}
                     />
-                    <div className="server-dropdown-menu mobile-sheet glass-panel" role="listbox">
+                    <div
+                      className="server-dropdown-menu mobile-sheet glass-panel"
+                      role="listbox"
+                      aria-label="Available stream servers"
+                    >
                       <div className="server-sheet-drag-handle" />
                       <div className="server-menu-header">
                         <div className="server-menu-title-group">
@@ -314,52 +882,24 @@ const Player = () => {
                           <span className="server-menu-title">Select Server</span>
                         </div>
                         <div className="server-menu-header-right">
-                          <span className="server-verified-chip">{workingProviders.length} Online</span>
-                          <button 
+                          <span className="server-verified-chip">
+                            {probing ? 'Checking...' : serverCountLabel}
+                          </span>
+                          <button
                             type="button"
                             className="server-sheet-close"
                             onClick={() => setServerDropdownOpen(false)}
-                            aria-label="Close"
+                            aria-label="Close server list"
                           >
                             <X size={18} />
                           </button>
                         </div>
                       </div>
 
+                      {renderAdFilterTabs()}
+
                       <div className="server-menu-list">
-                        {workingProviders.map((p) => {
-                          const isCurrent = p.name === currentProvider?.name;
-                          return (
-                            <button
-                              key={p.name}
-                              type="button"
-                              className={`server-menu-item ${isCurrent ? 'selected' : ''}`}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleServerSelect(p.name);
-                                setServerDropdownOpen(false);
-                              }}
-                              role="option"
-                              aria-selected={isCurrent}
-                            >
-                              <div className="server-item-left">
-                                <span className={`server-status-dot ${isCurrent ? 'active' : ''}`} />
-                                <span className="server-item-name">{p.name}</span>
-                                {p.badge && (
-                                  <span className={`server-ad-badge ${p.adLevel || 'clean'}`}>
-                                    {p.badge}
-                                  </span>
-                                )}
-                              </div>
-                              {isCurrent && (
-                                <div className="server-item-active-pill">
-                                  <Check size={15} />
-                                  <span>Active</span>
-                                </div>
-                              )}
-                            </button>
-                          );
-                        })}
+                        {filteredProviders.map((p) => renderServerOption(p, 15))}
                       </div>
                     </div>
                   </div>,
@@ -367,69 +907,46 @@ const Player = () => {
                 )
               ) : (
                 <>
-                  <div 
-                    className="server-dropdown-backdrop" 
-                    onClick={() => setServerDropdownOpen(false)} 
+                  <div
+                    className="server-dropdown-backdrop"
+                    onClick={() => setServerDropdownOpen(false)}
                   />
-                  <div className="server-dropdown-menu glass-panel" role="listbox">
+                  <div
+                    className="server-dropdown-menu glass-panel"
+                    role="listbox"
+                    aria-label="Available stream servers"
+                  >
                     <div className="server-menu-header">
                       <div className="server-menu-title-group">
                         <Server size={16} className="server-menu-icon" />
                         <span className="server-menu-title">Select Server</span>
                       </div>
                       <div className="server-menu-header-right">
-                        <span className="server-verified-chip">{workingProviders.length} Online</span>
+                        <span className="server-verified-chip">
+                          {probing ? 'Checking...' : serverCountLabel}
+                        </span>
                       </div>
                     </div>
 
+                    {renderAdFilterTabs()}
+
                     <div className="server-menu-list">
-                      {workingProviders.map((p) => {
-                        const isCurrent = p.name === currentProvider?.name;
-                        return (
-                          <button
-                            key={p.name}
-                            type="button"
-                            className={`server-menu-item ${isCurrent ? 'selected' : ''}`}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleServerSelect(p.name);
-                              setServerDropdownOpen(false);
-                            }}
-                            role="option"
-                            aria-selected={isCurrent}
-                          >
-                            <div className="server-item-left">
-                              <span className={`server-status-dot ${isCurrent ? 'active' : ''}`} />
-                              <span className="server-item-name">{p.name}</span>
-                              {p.badge && (
-                                <span className={`server-ad-badge ${p.adLevel || 'clean'}`}>
-                                  {p.badge}
-                                </span>
-                              )}
-                            </div>
-                            {isCurrent && (
-                              <div className="server-item-active-pill">
-                                <Check size={14} />
-                                <span>Active</span>
-                              </div>
-                            )}
-                          </button>
-                        );
-                      })}
+                      {filteredProviders.map((p) => renderServerOption(p, 14))}
                     </div>
                   </div>
                 </>
-              )
-            )}
+              ))}
           </div>
         </div>
 
         {/* ROW 2: Metadata Badges on Left, Action Pills on Right */}
         <div className="player-meta-badges">
           <div className="player-meta-left">
-            {type === 'tv' ? (
+            {mediaType === 'tv' ? (
               <>
-                <span className="player-badge tv-ep-badge">S{season} : E{episode}</span>
+                <span className="player-badge tv-ep-badge">
+                  S{season} : E{episode}
+                </span>
                 {currentEp?.name && (
                   <span className="player-ep-title" title={currentEp.name}>
                     {currentEp.name}
@@ -471,10 +988,95 @@ const Player = () => {
           </div>
 
           <div className="player-actions-toolbar">
+            {/* Watchlist Toggle */}
+            <button
+              type="button"
+              className={`player-watchlist-btn ${savedInWatchlist ? 'in-list' : ''}`}
+              onClick={() => toggleWatchlist({ ...details, media_type: mediaType })}
+              aria-label={
+                savedInWatchlist ? 'Remove from My List' : 'Add to My List'
+              }
+              aria-pressed={savedInWatchlist}
+            >
+              {savedInWatchlist ? <Check size={14} /> : <Plus size={14} />}
+              <span>{savedInWatchlist ? 'In List' : '+ My List'}</span>
+            </button>
+
+            {/* Personal 1-5 Star Rating */}
+            <div className="player-personal-rating" role="group" aria-label="Rate this title">
+              {[1, 2, 3, 4, 5].map((starNum) => {
+                const filled = personalRating >= starNum;
+                return (
+                  <button
+                    key={starNum}
+                    type="button"
+                    className={`player-rate-star ${filled ? 'filled' : ''}`}
+                    onClick={() =>
+                      rateTitle(
+                        { ...details, media_type: mediaType },
+                        personalRating === starNum ? 0 : starNum
+                      )
+                    }
+                    aria-label={`Rate ${starNum} out of 5 stars`}
+                    aria-pressed={filled}
+                    title={
+                      personalRating === starNum
+                        ? `Clear ${starNum}-star rating`
+                        : `Rate ${starNum}/5`
+                    }
+                  >
+                    <Star
+                      size={13}
+                      fill={filled ? '#eab308' : 'none'}
+                      color={filled ? '#eab308' : 'currentColor'}
+                    />
+                  </button>
+                );
+              })}
+            </div>
+
+            {mediaType === 'tv' && (
+              <div className="player-ep-nav-group" role="group" aria-label="Episode navigation">
+                <button
+                  type="button"
+                  className="player-tool-pill"
+                  onClick={handlePrevEpisode}
+                  disabled={!episodeNavigation.prev}
+                  title="Previous Episode ([)"
+                  aria-label="Previous Episode"
+                >
+                  <ChevronLeft size={13} />
+                  <span>Prev Ep</span>
+                </button>
+                <button
+                  type="button"
+                  className="player-tool-pill"
+                  onClick={handleNextEpisode}
+                  disabled={!episodeNavigation.next}
+                  title="Next Episode (])"
+                  aria-label="Next Episode"
+                >
+                  <span>Next Ep</span>
+                  <ChevronRight size={13} />
+                </button>
+              </div>
+            )}
+
+            {workingProviders.length > 1 && (
+              <button
+                type="button"
+                className="player-tool-pill"
+                onClick={handleNextServer}
+                title="Switch to Next Available Server (n)"
+              >
+                <RefreshCw size={13} />
+                <span>Next Server</span>
+              </button>
+            )}
             {trailerKey && (
-              <button 
-                type="button" 
-                className="player-tool-pill" 
+              <button
+                type="button"
+                className="player-tool-pill"
                 onClick={() => setTrailerModalOpen(true)}
                 title="Watch Official HD Trailer"
               >
@@ -482,18 +1084,18 @@ const Player = () => {
                 <span>Trailer</span>
               </button>
             )}
-            <button 
-              type="button" 
-              className={`player-tool-pill ${theaterMode ? 'active' : ''}`}
-              onClick={() => setTheaterMode(prev => !prev)}
-              title={theaterMode ? 'Exit Theater Mode (Esc)' : 'Cinematic Theater Mode'}
+            <button
+              type="button"
+              className={`player-tool-pill player-tool-theater ${theaterMode ? 'active' : ''}`}
+              onClick={() => setTheaterMode((prev) => !prev)}
+              title={theaterMode ? 'Exit Theater Mode (Esc / t)' : 'Cinematic Theater Mode (t)'}
             >
               <Tv size={13} />
               <span>{theaterMode ? 'Cinema On' : 'Theater'}</span>
             </button>
-            <button 
-              type="button" 
-              className="player-tool-pill" 
+            <button
+              type="button"
+              className="player-tool-pill"
               onClick={() => setShareModalOpen(true)}
               title="Share & Mobile QR Code"
             >
@@ -504,33 +1106,69 @@ const Player = () => {
         </div>
       </div>
 
+      {/* Non-blocking Slow-Load Helper Bar */}
+      {showSlowHelper && !iframeLoaded && workingProviders.length > 1 && (
+        <div className="player-slow-helper glass-panel" role="status">
+          <div className="player-slow-helper-text">
+            <AlertCircle size={16} color="#fbbf24" />
+            <span>Player taking a while? Try Next Server</span>
+          </div>
+          <div className="player-slow-helper-actions">
+            <button
+              type="button"
+              className="btn player-slow-next-btn"
+              onClick={handleNextServer}
+            >
+              <RefreshCw size={14} />
+              <span>Next Server</span>
+            </button>
+            <button
+              type="button"
+              className="player-slow-dismiss-btn"
+              onClick={() => setShowSlowHelper(false)}
+              aria-label="Dismiss slow load helper"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Video Container with Sticky Mini-Player & Theater Mode */}
-      <div 
-        ref={videoContainerRef} 
-        className={`video-container-wrapper ${isMiniPlayer ? 'mini-active' : ''} ${theaterMode ? 'theater-player' : ''}`}
+      <div
+        ref={videoContainerRef}
+        className={`video-container-wrapper ${isMiniPlayer ? 'mini-active' : ''} ${
+          theaterMode ? 'theater-player' : ''
+        }`}
       >
         {isMiniPlayer && <div className="video-container-spacer" />}
-        
-        <div className={`video-container glass-panel ${isMiniPlayer ? 'sticky-mini-player' : ''}`}>
+
+        <div
+          className={`video-container glass-panel ${isMiniPlayer ? 'sticky-mini-player' : ''}`}
+        >
           {isMiniPlayer && (
             <div className="mini-player-topbar">
               <span className="mini-player-title" title={details.title || details.name}>
-                {details.title || details.name} {type === 'tv' ? `• S${season} E${episode}` : ''}
+                {details.title || details.name}{' '}
+                {mediaType === 'tv' ? `• S${season} E${episode}` : ''}
               </span>
               <div className="mini-player-actions">
-                <button 
-                  type="button" 
-                  onClick={scrollToPlayer} 
-                  title="Expand to Full View" 
+                <button
+                  type="button"
+                  onClick={scrollToPlayer}
+                  title="Expand to Full View"
                   className="mini-player-btn"
                   aria-label="Expand Player"
                 >
                   <Maximize2 size={13} />
                 </button>
-                <button 
-                  type="button" 
-                  onClick={() => { setIsMiniPlayer(false); setMiniDismissed(true); }} 
-                  title="Close Mini Player" 
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsMiniPlayer(false);
+                    setMiniDismissed(true);
+                  }}
+                  title="Close Mini Player"
                   className="mini-player-btn close"
                   aria-label="Close Mini Player"
                 >
@@ -541,42 +1179,65 @@ const Player = () => {
           )}
 
           {workingProviders.length === 0 ? (
-            <div style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', background: '#000', color: 'var(--text-muted)' }}>
+            <div
+              style={{
+                width: '100%',
+                height: '100%',
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                justifyContent: 'center',
+                background: '#000',
+                color: 'var(--text-muted)',
+              }}
+            >
               <h2>No Streams Available</h2>
-              <p style={{ marginTop: '1rem' }}>We scanned {STREAM_PROVIDERS.length} servers, but this media is not available yet.</p>
+              <p style={{ marginTop: '1rem' }}>
+                We checked {STREAM_PROVIDERS.length} servers, but this media is not available yet.
+              </p>
             </div>
           ) : (
-            <iframe 
-              key={currentProvider?.name || 'player-stream'}
-              src={iframeSrc} 
-              allowFullScreen 
+            <iframe
+              key={iframeKey}
+              src={iframeSrc}
+              allowFullScreen
               allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
               referrerPolicy="origin"
               title="Video Player"
               loading="eager"
+              onLoad={() => {
+                setIframeLoaded(true);
+                setShowSlowHelper(false);
+              }}
             />
           )}
         </div>
       </div>
-      
+
       {/* Synopsis / Overview Panel */}
       <div className="player-synopsis-panel glass-panel">
         <div className="synopsis-header">
-          {type === 'tv' ? (
+          {mediaType === 'tv' ? (
             <div className="synopsis-header-left">
               <div className="synopsis-tabs">
-                <button 
-                  type="button" 
+                <button
+                  type="button"
                   className={`synopsis-tab-btn ${synopsisTab === 'episode' ? 'active' : ''}`}
-                  onClick={() => { setSynopsisTab('episode'); setIsOverviewExpanded(false); }}
+                  onClick={() => {
+                    setSynopsisTab('episode');
+                    setIsOverviewExpanded(false);
+                  }}
                 >
                   Episode {episode}
                 </button>
                 {details?.overview && (
-                  <button 
-                    type="button" 
+                  <button
+                    type="button"
                     className={`synopsis-tab-btn ${synopsisTab === 'series' ? 'active' : ''}`}
-                    onClick={() => { setSynopsisTab('series'); setIsOverviewExpanded(false); }}
+                    onClick={() => {
+                      setSynopsisTab('series');
+                      setIsOverviewExpanded(false);
+                    }}
                   >
                     About Series
                   </button>
@@ -584,7 +1245,9 @@ const Player = () => {
               </div>
               {synopsisTab === 'episode' && currentEp?.name && (
                 <div className="synopsis-ep-title-wrap">
-                  <span className="synopsis-ep-num">S{season} E{episode}</span>
+                  <span className="synopsis-ep-num">
+                    S{season} E{episode}
+                  </span>
                   <span className="synopsis-ep-dot">•</span>
                   <h3 className="synopsis-ep-name">{currentEp.name}</h3>
                 </div>
@@ -593,22 +1256,20 @@ const Player = () => {
           ) : (
             <div className="synopsis-header-left">
               <span className="synopsis-movie-badge">Synopsis</span>
-              {details?.tagline && (
-                <p className="synopsis-tagline">"{details.tagline}"</p>
-              )}
+              {details?.tagline && <p className="synopsis-tagline">&quot;{details.tagline}&quot;</p>}
             </div>
           )}
 
           <div className="synopsis-header-right">
-            {type === 'tv' && synopsisTab === 'episode' ? (
+            {mediaType === 'tv' && synopsisTab === 'episode' ? (
               <div className="synopsis-ep-meta">
                 {currentEp?.runtime && <span>{currentEp.runtime}m</span>}
                 {currentEp?.air_date && (
                   <span>
-                    {new Date(currentEp.air_date).toLocaleDateString(undefined, { 
-                      month: 'short', 
-                      day: 'numeric', 
-                      year: 'numeric' 
+                    {new Date(currentEp.air_date).toLocaleDateString(undefined, {
+                      month: 'short',
+                      day: 'numeric',
+                      year: 'numeric',
                     })}
                   </span>
                 )}
@@ -617,10 +1278,10 @@ const Player = () => {
               details?.release_date && (
                 <div className="synopsis-ep-meta">
                   <span>
-                    {new Date(details.release_date).toLocaleDateString(undefined, { 
-                      month: 'short', 
-                      day: 'numeric', 
-                      year: 'numeric' 
+                    {new Date(details.release_date).toLocaleDateString(undefined, {
+                      month: 'short',
+                      day: 'numeric',
+                      year: 'numeric',
                     })}
                   </span>
                 </div>
@@ -631,12 +1292,15 @@ const Player = () => {
 
         <div className="synopsis-body">
           <p className={`synopsis-text ${isOverviewExpanded ? 'expanded' : 'clamped'}`}>
-            {activeOverviewText || (type === 'tv' ? "No description available for this episode." : "No overview available for this movie.")}
+            {activeOverviewText ||
+              (mediaType === 'tv'
+                ? 'No description available for this episode.'
+                : 'No overview available for this movie.')}
           </p>
           {activeOverviewText && activeOverviewText.length > 200 && (
-            <button 
+            <button
               className="synopsis-expand-btn"
-              onClick={() => setIsOverviewExpanded(prev => !prev)}
+              onClick={() => setIsOverviewExpanded((prev) => !prev)}
               type="button"
             >
               {isOverviewExpanded ? 'Show less' : 'Read more'}
@@ -654,7 +1318,9 @@ const Player = () => {
             )}
             {(director || creator) && (
               <div className="synopsis-meta-row">
-                <span className="synopsis-meta-label">{type === 'tv' ? 'Created by:' : 'Directed by:'}</span>
+                <span className="synopsis-meta-label">
+                  {mediaType === 'tv' ? 'Created by:' : 'Directed by:'}
+                </span>
                 <span className="synopsis-meta-value">{creator || director}</span>
               </div>
             )}
@@ -662,8 +1328,10 @@ const Player = () => {
               <div className="synopsis-meta-row">
                 <span className="synopsis-meta-label">Genres:</span>
                 <div className="synopsis-genres-wrap">
-                  {details.genres.map(g => (
-                    <span key={g.id} className="synopsis-genre-tag">{g.name}</span>
+                  {details.genres.map((g) => (
+                    <span key={g.id} className="synopsis-genre-tag">
+                      {g.name}
+                    </span>
                   ))}
                 </div>
               </div>
@@ -677,14 +1345,16 @@ const Player = () => {
         <div className="player-cast-panel glass-panel">
           <div className="player-cast-header">
             <h3 className="player-cast-title">Top Cast</h3>
-            <span className="player-cast-count">{Math.min(details.credits.cast.length, 16)} Actors</span>
+            <span className="player-cast-count">
+              {Math.min(details.credits.cast.length, 16)} Actors
+            </span>
           </div>
           <div className="player-cast-scroller">
             {details.credits.cast.slice(0, 16).map((actor) => (
               <div key={actor.id} className="player-cast-card">
                 <div className="player-cast-avatar-box">
                   {actor.profile_path ? (
-                    <img 
+                    <img
                       src={`https://image.tmdb.org/t/p/w185${actor.profile_path}`}
                       srcSet={`https://image.tmdb.org/t/p/w185${actor.profile_path} 185w, https://image.tmdb.org/t/p/w300${actor.profile_path} 300w`}
                       sizes="64px"
@@ -699,7 +1369,9 @@ const Player = () => {
                   )}
                 </div>
                 <div className="player-cast-info">
-                  <h4 className="player-cast-name" title={actor.name}>{actor.name}</h4>
+                  <h4 className="player-cast-name" title={actor.name}>
+                    {actor.name}
+                  </h4>
                   <p className="player-cast-role" title={actor.character || 'Cast'}>
                     {actor.character || 'Cast'}
                   </p>
@@ -710,142 +1382,238 @@ const Player = () => {
         </div>
       )}
 
-      {type === 'tv' && (
+      {mediaType === 'tv' && (
         <div className="tv-controls glass-panel">
-          {/* Up Next Banner */}
-          {(() => {
-            if (!seasonData?.episodes || !progress) return null;
-            let upNextEp = null;
-            let currentEpIndex = seasonData.episodes.findIndex(e => e.episode_number === progress.episode);
-            
-            if (progress.season === season && currentEpIndex !== -1 && currentEpIndex < seasonData.episodes.length - 1) {
-              upNextEp = seasonData.episodes[currentEpIndex + 1];
-            }
-
-            if (!upNextEp) return null;
-
-            return (
-              <div className="up-next-banner">
-                <div className="up-next-info">
-                  <h4>Up Next</h4>
-                  <h3>{upNextEp.episode_number}. {upNextEp.name || `Episode ${upNextEp.episode_number}`}</h3>
-                  <p>{upNextEp.overview ? (upNextEp.overview.length > 150 ? upNextEp.overview.substring(0, 150) + '...' : upNextEp.overview) : 'No description available.'}</p>
-                </div>
-                <div className="up-next-action">
-                  <button className="btn" onClick={() => setEpisode(upNextEp.episode_number)}>
-                    <Play size={16} fill="currentColor" />
-                    Play E{upNextEp.episode_number}
-                  </button>
-                </div>
+          {/* Up Next Banner — shown whenever a next episode exists (even on first visit) */}
+          {episodeNavigation.next && (
+            <div className="up-next-banner">
+              <div className="up-next-info">
+                <h4>
+                  {episodeNavigation.next.isNextSeason
+                    ? `Up Next • Season ${episodeNavigation.next.season}`
+                    : 'Up Next'}
+                </h4>
+                <h3>
+                  {episodeNavigation.next.isNextSeason
+                    ? `S${episodeNavigation.next.season} E1 — Season Premiere`
+                    : `${episodeNavigation.next.episode}. ${
+                        episodeNavigation.next.epObj?.name ||
+                        `Episode ${episodeNavigation.next.episode}`
+                      }`}
+                </h3>
+                <p>
+                  {episodeNavigation.next.isNextSeason
+                    ? `Continue watching Season ${episodeNavigation.next.season}, Episode 1.`
+                    : episodeNavigation.next.epObj?.overview
+                      ? episodeNavigation.next.epObj.overview.length > 150
+                        ? `${episodeNavigation.next.epObj.overview.substring(0, 150)}...`
+                        : episodeNavigation.next.epObj.overview
+                      : 'No description available.'}
+                </p>
               </div>
-            );
-          })()}
+              <div className="up-next-action">
+                <button type="button" className="btn" onClick={handleNextEpisode}>
+                  <Play size={16} fill="currentColor" />
+                  <span>
+                    {episodeNavigation.next.isNextSeason
+                      ? `Play S${episodeNavigation.next.season} E1`
+                      : `Play E${episodeNavigation.next.episode}`}
+                  </span>
+                </button>
+              </div>
+            </div>
+          )}
 
           <div className="tv-controls-header">
             <h3>Episodes</h3>
+            <div className="tv-controls-ep-buttons">
+              <button
+                type="button"
+                className="player-tool-pill"
+                onClick={handlePrevEpisode}
+                disabled={!episodeNavigation.prev}
+              >
+                <ChevronLeft size={14} />
+                <span>Previous</span>
+              </button>
+              <button
+                type="button"
+                className="player-tool-pill"
+                onClick={handleNextEpisode}
+                disabled={!episodeNavigation.next}
+              >
+                <span>Next</span>
+                <ChevronRight size={14} />
+              </button>
+            </div>
           </div>
-          
+
           <div className="season-tabs">
-            {details.seasons?.filter(s => s.season_number > 0).map(s => (
-              <button 
-                key={s.season_number} 
+            {validSeasons.map((s) => (
+              <button
+                key={s.season_number}
+                type="button"
                 className={`season-tab-btn ${s.season_number === season ? 'active' : ''}`}
-                onClick={() => { setSeason(s.season_number); setEpisode(1); }}
+                onClick={() => selectTvPosition(s.season_number, 1)}
               >
                 Season {s.season_number}
               </button>
             ))}
           </div>
 
-          {/* Episodes — compact on mobile, cards on desktop */}
-          {isMobile ? (
+          {seasonError ? (
+            <div className="row-error-box glass-panel" role="alert">
+              <span>Unable to load episodes for Season {season}.</span>
+              <button
+                type="button"
+                className="row-retry-btn"
+                onClick={() => setSeasonRetryCount((c) => c + 1)}
+              >
+                <RotateCcw size={14} />
+                <span>Retry</span>
+              </button>
+            </div>
+          ) : seasonLoading && !seasonData ? (
+            <div className="loading-spinner" />
+          ) : isMobile ? (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-              {seasonData?.episodes?.map(ep => {
-                const isWatched = progress?.season > season || (progress?.season === season && progress?.episode >= ep.episode_number);
+              {seasonData?.episodes?.map((ep) => {
+                const watched = isEpisodeWatched(ep.episode_number);
                 return (
-                  <div
+                  <button
                     key={ep.episode_number}
-                    className={`episode-card-compact ${ep.episode_number === episode ? 'active' : ''}`}
-                    onClick={() => setEpisode(ep.episode_number)}
+                    type="button"
+                    className={`episode-card-compact ${
+                      ep.episode_number === episode ? 'active' : ''
+                    }`}
+                    onClick={() => selectTvPosition(season, ep.episode_number)}
                   >
                     <div className="episode-compact-thumb">
                       {ep.still_path ? (
-                        <img src={`https://image.tmdb.org/t/p/w300${ep.still_path}`} alt={ep.name} loading="lazy" />
+                        <img
+                          src={`https://image.tmdb.org/t/p/w300${ep.still_path}`}
+                          alt={ep.name}
+                          loading="lazy"
+                        />
                       ) : (
-                        <div style={{width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#555', fontSize: '0.7rem'}}>
+                        <div
+                          style={{
+                            width: '100%',
+                            height: '100%',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            color: '#555',
+                            fontSize: '0.7rem',
+                          }}
+                        >
                           No Image
                         </div>
                       )}
-                      {isWatched && (
+                      {watched && (
                         <div style={{ position: 'absolute', top: '4px', right: '4px' }}>
                           <CheckCircle2 size={14} color="#10b981" />
                         </div>
                       )}
                     </div>
                     <div className="episode-compact-info">
-                      <div className="episode-compact-badge">S{season} E{ep.episode_number}</div>
+                      <div className="episode-compact-badge">
+                        S{season} E{ep.episode_number}
+                      </div>
                       <h4>{ep.name || `Episode ${ep.episode_number}`}</h4>
                       {ep.overview && <p>{ep.overview}</p>}
                     </div>
-                  </div>
+                  </button>
                 );
               })}
             </div>
           ) : (
             <div className="episodes-grid">
-              {seasonData?.episodes?.map(ep => {
-                const isWatched = progress?.season > season || (progress?.season === season && progress?.episode >= ep.episode_number);
+              {seasonData?.episodes?.map((ep) => {
+                const watched = isEpisodeWatched(ep.episode_number);
                 return (
-                  <div
+                  <button
                     key={ep.episode_number}
+                    type="button"
                     className={`episode-card ${ep.episode_number === episode ? 'active' : ''}`}
-                    onClick={() => setEpisode(ep.episode_number)}
+                    onClick={() => selectTvPosition(season, ep.episode_number)}
                   >
                     <div className="episode-thumbnail">
                       {ep.still_path ? (
-                        <img src={`https://image.tmdb.org/t/p/w500${ep.still_path}`} alt={ep.name} loading="lazy" />
+                        <img
+                          src={`https://image.tmdb.org/t/p/w500${ep.still_path}`}
+                          alt={ep.name}
+                          loading="lazy"
+                        />
                       ) : (
-                        <div style={{width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#1a1a1a', color: '#555'}}>
+                        <div
+                          style={{
+                            width: '100%',
+                            height: '100%',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            background: '#1a1a1a',
+                            color: '#555',
+                          }}
+                        >
                           No Image
                         </div>
                       )}
-                      <div className="episode-number-badge">S{season} E{ep.episode_number}</div>
-                      {isWatched && (
+                      <div className="episode-number-badge">
+                        S{season} E{ep.episode_number}
+                      </div>
+                      {watched && (
                         <div className="episode-watched-badge">
                           <CheckCircle2 size={12} /> Watched
                         </div>
                       )}
                     </div>
                     <div className="episode-info">
-                      <h4 className="episode-title">{ep.episode_number}. {ep.name || `Episode ${ep.episode_number}`}</h4>
+                      <h4 className="episode-title">
+                        {ep.episode_number}. {ep.name || `Episode ${ep.episode_number}`}
+                      </h4>
                       {ep.overview && <p className="episode-overview">{ep.overview}</p>}
                     </div>
-                  </div>
-                )
+                  </button>
+                );
               })}
             </div>
           )}
         </div>
       )}
-      
-      {details?.similar?.results && details.similar.results.length > 0 && (
-        <div className="recommendations-section" style={isMobile ? { padding: '0 1rem' } : {}}>
-          <h2>More Like This</h2>
-          <div className="recommendations-slider">
-            {details.similar.results.map(item => (
-              <MovieCard key={item.id} item={item} type={type} />
-            ))}
+
+      {(() => {
+        const recs = details?.recommendations?.results || [];
+        const sim = details?.similar?.results || [];
+        const seen = new Set();
+        const combined = [];
+        for (const item of [...recs, ...sim]) {
+          if (item?.id && !seen.has(item.id)) {
+            seen.add(item.id);
+            combined.push(item);
+          }
+        }
+        if (combined.length === 0) return null;
+        return (
+          <div className="recommendations-section" style={isMobile ? { padding: '0 1rem' } : {}}>
+            <h2>More Like This</h2>
+            <div className="recommendations-slider">
+              {combined.slice(0, 20).map((item) => (
+                <MovieCard key={item.id} item={item} type={item.media_type || mediaType} />
+              ))}
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Floating Next Episode button on mobile */}
-      {isMobile && type === 'tv' && nextEp && (
-        <button 
-          className="floating-next-btn"
-          onClick={() => setEpisode(nextEp.episode_number)}
-        >
-          <SkipForward size={16} /> Next Ep
+      {isMobile && mediaType === 'tv' && episodeNavigation.next && (
+        <button type="button" className="floating-next-btn" onClick={handleNextEpisode}>
+          <SkipForward size={16} />{' '}
+          {episodeNavigation.next.isNextSeason
+            ? `S${episodeNavigation.next.season} E1`
+            : 'Next Ep'}
         </button>
       )}
 

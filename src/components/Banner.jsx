@@ -1,16 +1,36 @@
 import { useEffect, useState, useRef, useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Play, Info, ChevronLeft, ChevronRight, Star, Flame, Plus, Check, Film } from 'lucide-react';
-import { useUser } from '../context/UserContext';
+import { Link, useNavigate } from 'react-router-dom';
+import {
+  Play,
+  Info,
+  ChevronLeft,
+  ChevronRight,
+  Star,
+  Flame,
+  Plus,
+  Check,
+  Film,
+  RotateCcw,
+  Bookmark,
+} from 'lucide-react';
+import { useUser } from '../context/userContext';
 import { getVideos } from '../services/tmdb';
 import TrailerModal from './TrailerModal';
 
 const AUTO_PLAY_INTERVAL = 6500;
 
-const Banner = ({ fetchFunction, type }) => {
+const Banner = ({
+  fetchFunction,
+  type,
+  refreshToken = 0,
+  onStatusChange,
+  suppressError = false,
+}) => {
   const [items, setItems] = useState([]);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
+  const [localRetry, setLocalRetry] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
   const [trailerModalOpen, setTrailerModalOpen] = useState(false);
   const [trailerKey, setTrailerKey] = useState(null);
@@ -23,36 +43,51 @@ const Banner = ({ fetchFunction, type }) => {
   useEffect(() => {
     let isMounted = true;
     setLoading(true);
-    fetchFunction()
-      .then(data => {
-        if (isMounted && data?.results?.length) {
-          const valid = data.results.filter(item => item.backdrop_path && (item.title || item.name)).slice(0, 8);
-          setItems(valid);
-          setCurrentIndex(0);
+    setError(false);
+
+    Promise.resolve(fetchFunction())
+      .then((data) => {
+        if (!isMounted) return;
+        if (!data) {
+          setItems([]);
+          setError(true);
+          setLoading(false);
+          onStatusChange?.(false);
+          return;
         }
-        if (isMounted) setLoading(false);
+        const valid = Array.isArray(data.results)
+          ? data.results.filter((item) => item.backdrop_path && (item.title || item.name)).slice(0, 8)
+          : [];
+        setItems(valid);
+        setCurrentIndex(0);
+        setError(false);
+        setLoading(false);
+        onStatusChange?.(true);
       })
       .catch(() => {
-        if (isMounted) setLoading(false);
+        if (!isMounted) return;
+        setItems([]);
+        setError(true);
+        setLoading(false);
+        onStatusChange?.(false);
       });
-    return () => { isMounted = false; };
-  }, [fetchFunction]);
+
+    return () => {
+      isMounted = false;
+    };
+  }, [fetchFunction, refreshToken, localRetry, onStatusChange]);
+
+  const itemCount = items.length;
 
   const nextSlide = useCallback(() => {
-    setItems(curr => {
-      if (curr.length <= 1) return curr;
-      setCurrentIndex(prev => (prev + 1) % curr.length);
-      return curr;
-    });
-  }, []);
+    if (itemCount <= 1) return;
+    setCurrentIndex((prev) => (prev + 1) % itemCount);
+  }, [itemCount]);
 
   const prevSlide = useCallback(() => {
-    setItems(curr => {
-      if (curr.length <= 1) return curr;
-      setCurrentIndex(prev => (prev - 1 + curr.length) % curr.length);
-      return curr;
-    });
-  }, []);
+    if (itemCount <= 1) return;
+    setCurrentIndex((prev) => (prev - 1 + itemCount) % itemCount);
+  }, [itemCount]);
 
   const goToSlide = (idx) => {
     setCurrentIndex(idx);
@@ -62,11 +97,12 @@ const Banner = ({ fetchFunction, type }) => {
     setIsPaused(true);
     try {
       const videoData = await getVideos(mType, movieItem.id);
-      const trailer = videoData?.results?.find(v => v.site === 'YouTube' && v.type === 'Trailer') 
-        || videoData?.results?.find(v => v.site === 'YouTube');
+      const trailer =
+        videoData?.results?.find((v) => v.site === 'YouTube' && v.type === 'Trailer') ||
+        videoData?.results?.find((v) => v.site === 'YouTube');
       setTrailerKey(trailer?.key || null);
       setTrailerModalOpen(true);
-    } catch (e) {
+    } catch {
       setTrailerKey(null);
       setTrailerModalOpen(true);
     }
@@ -81,7 +117,7 @@ const Banner = ({ fetchFunction, type }) => {
     }, AUTO_PLAY_INTERVAL);
 
     return () => clearInterval(interval);
-  }, [items.length, isPaused, nextSlide, currentIndex]);
+  }, [items.length, isPaused, nextSlide]);
 
   // Touch swipe support for mobile
   const handleTouchStart = (e) => {
@@ -107,7 +143,7 @@ const Banner = ({ fetchFunction, type }) => {
     touchEndX.current = null;
   };
 
-  if (loading || items.length === 0) {
+  if (loading) {
     return (
       <header className="banner skeleton-banner-wrapper">
         <div className="skeleton skeleton-banner" />
@@ -115,17 +151,51 @@ const Banner = ({ fetchFunction, type }) => {
     );
   }
 
+  if (error) {
+    if (suppressError) {
+      return null;
+    }
+    return (
+      <header className="banner banner-error-header">
+        <div className="banner-error-card glass-panel">
+          <h2>Featured titles unavailable</h2>
+          <p>We couldn&apos;t reach the metadata catalog right now. You can retry or browse your saved library.</p>
+          <div className="banner-error-actions">
+            <button
+              type="button"
+              className="btn"
+              onClick={() => setLocalRetry((c) => c + 1)}
+              aria-label="Retry loading featured titles"
+            >
+              <RotateCcw size={16} />
+              <span>Retry</span>
+            </button>
+            <Link to="/library" className="banner-error-link">
+              <Bookmark size={16} />
+              <span>My List</span>
+            </Link>
+          </div>
+        </div>
+      </header>
+    );
+  }
+
+  if (items.length === 0) {
+    return null;
+  }
+
   const currentMovie = items[currentIndex] || items[0];
   const itemMediaType = currentMovie.media_type || type || 'movie';
+  const currentTitle = currentMovie.title || currentMovie.name || currentMovie.original_name || 'Featured Title';
   const saved = isInWatchlist(currentMovie.id);
   const releaseYear = (currentMovie.release_date || currentMovie.first_air_date || '').substring(0, 4);
 
   const truncate = (str, n) => {
-    return str?.length > n ? str.substr(0, n - 1) + "..." : str;
+    return str?.length > n ? `${str.substr(0, n - 1)}...` : str;
   };
 
   return (
-    <header 
+    <header
       className="banner banner-carousel"
       onMouseEnter={() => setIsPaused(true)}
       onMouseLeave={() => setIsPaused(false)}
@@ -144,7 +214,7 @@ const Banner = ({ fetchFunction, type }) => {
               key={item.id}
               className={`banner-slide-backdrop ${isActive ? 'active' : ''}`}
               style={{
-                backgroundImage: `url("https://image.tmdb.org/t/p/original${item.backdrop_path}")`
+                backgroundImage: `url("https://image.tmdb.org/t/p/original${item.backdrop_path}")`,
               }}
               aria-hidden={!isActive}
             />
@@ -160,18 +230,24 @@ const Banner = ({ fetchFunction, type }) => {
       {/* Navigation Arrows (Prev / Next) */}
       {items.length > 1 && (
         <>
-          <button 
-            type="button" 
+          <button
+            type="button"
             className="banner-nav-arrow banner-nav-prev"
-            onClick={(e) => { e.stopPropagation(); prevSlide(); }}
+            onClick={(e) => {
+              e.stopPropagation();
+              prevSlide();
+            }}
             aria-label="Previous Slide"
           >
             <ChevronLeft size={28} />
           </button>
-          <button 
-            type="button" 
+          <button
+            type="button"
             className="banner-nav-arrow banner-nav-next"
-            onClick={(e) => { e.stopPropagation(); nextSlide(); }}
+            onClick={(e) => {
+              e.stopPropagation();
+              nextSlide();
+            }}
             aria-label="Next Slide"
           >
             <ChevronRight size={28} />
@@ -196,50 +272,51 @@ const Banner = ({ fetchFunction, type }) => {
               <span>{currentMovie.vote_average.toFixed(1)}</span>
             </span>
           )}
-          {releaseYear && (
-            <span className="banner-pill year">{releaseYear}</span>
-          )}
+          {releaseYear && <span className="banner-pill year">{releaseYear}</span>}
         </div>
 
         {/* Title */}
         <h1 className="banner-title" key={`title-${currentMovie.id}`}>
-          {currentMovie.title || currentMovie.name || currentMovie.original_name}
+          {currentTitle}
         </h1>
-        
+
         {/* Action Buttons */}
         <div className="banner-buttons">
-          <button 
+          <button
             type="button"
-            className="banner-button play" 
+            className="banner-button play"
             onClick={() => navigate(`/play/${itemMediaType}/${currentMovie.id}`)}
+            aria-label={`Play ${currentTitle}`}
           >
             <Play fill="currentColor" size={20} /> Play
           </button>
-          <button 
+          <button
             type="button"
-            className="banner-button trailer" 
+            className="banner-button trailer"
             onClick={() => handleWatchTrailer(currentMovie, itemMediaType)}
+            aria-label={`Watch trailer for ${currentTitle}`}
           >
             <Film size={18} /> Trailer
           </button>
-          <button 
+          <button
             type="button"
             className="banner-button info"
             onClick={() => navigate(`/play/${itemMediaType}/${currentMovie.id}`)}
+            aria-label={`More info about ${currentTitle}`}
           >
             <Info size={20} /> More Info
           </button>
-          <button 
+          <button
             type="button"
             className={`banner-button watchlist ${saved ? 'active' : ''}`}
             onClick={() => toggleWatchlist(currentMovie)}
-            aria-label={saved ? "Remove from watchlist" : "Add to watchlist"}
+            aria-label={saved ? `Remove ${currentTitle} from watchlist` : `Add ${currentTitle} to watchlist`}
           >
             {saved ? <Check size={20} /> : <Plus size={20} />}
             <span>{saved ? 'In List' : 'My List'}</span>
           </button>
         </div>
-        
+
         {/* Synopsis */}
         <p className="banner-description" key={`desc-${currentMovie.id}`}>
           {truncate(currentMovie.overview, 140)}
@@ -262,8 +339,8 @@ const Banner = ({ fetchFunction, type }) => {
                 role="tab"
               >
                 {isActive && !isPaused && (
-                  <span 
-                    className="banner-progress-fill" 
+                  <span
+                    className="banner-progress-fill"
                     style={{ animationDuration: `${AUTO_PLAY_INTERVAL}ms` }}
                   />
                 )}
@@ -280,7 +357,7 @@ const Banner = ({ fetchFunction, type }) => {
           setTrailerModalOpen(false);
           setIsPaused(false);
         }}
-        title={currentMovie.title || currentMovie.name}
+        title={currentTitle}
         videoKey={trailerKey}
       />
     </header>

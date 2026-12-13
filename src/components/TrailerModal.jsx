@@ -1,39 +1,56 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { X, Film } from 'lucide-react';
 
 const TrailerModal = ({ isOpen, onClose, title, videoKey }) => {
+  const closeBtnRef = useRef(null);
+
   useEffect(() => {
     if (!isOpen) return;
 
+    const previouslyFocused = document.activeElement;
     const handleKeyDown = (e) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      }
     };
 
     document.body.style.overflow = 'hidden';
     window.addEventListener('keydown', handleKeyDown);
+    closeBtnRef.current?.focus();
 
     return () => {
       document.body.style.overflow = '';
       window.removeEventListener('keydown', handleKeyDown);
+      if (previouslyFocused && typeof previouslyFocused.focus === 'function') {
+        previouslyFocused.focus();
+      }
     };
   }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
   return createPortal(
-    <div className="trailer-modal-overlay" onClick={onClose} role="dialog" aria-modal="true">
+    <div
+      className="trailer-modal-overlay"
+      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="trailer-modal-title"
+    >
       <div className="trailer-modal-container glass-panel" onClick={(e) => e.stopPropagation()}>
         <div className="trailer-modal-header">
           <div className="trailer-modal-title-group">
             <Film size={18} className="trailer-modal-icon" />
-            <h3 className="trailer-modal-title">
+            <h3 id="trailer-modal-title" className="trailer-modal-title">
               {title ? `${title} — Official Trailer` : 'Official Trailer'}
             </h3>
           </div>
-          <button 
-            type="button" 
-            className="trailer-modal-close-btn" 
+          <button
+            ref={closeBtnRef}
+            type="button"
+            className="trailer-modal-close-btn"
             onClick={onClose}
             aria-label="Close Trailer"
           >
@@ -45,7 +62,7 @@ const TrailerModal = ({ isOpen, onClose, title, videoKey }) => {
           {videoKey ? (
             <iframe
               src={`https://www.youtube-nocookie.com/embed/${videoKey}?autoplay=1&rel=0&modestbranding=1`}
-              title={`${title} Official Trailer`}
+              title={`${title || 'Title'} Official Trailer`}
               allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
               allowFullScreen
               className="trailer-iframe"
