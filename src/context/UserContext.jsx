@@ -319,6 +319,16 @@ export const UserProvider = ({ children }) => {
             : [...prevWatched, epKey]
           : undefined;
 
+        const fallbackDurationSec =
+          mediaType === 'tv'
+            ? (Number(details.episode_run_time?.[0]) > 0 ? Number(details.episode_run_time[0]) : 42) * 60
+            : (Number(details.runtime) > 0 ? Number(details.runtime) : 90) * 60;
+        const durationSeconds = current?.durationSeconds || fallbackDurationSec;
+        const totalEpisodes =
+          Number.isInteger(Number(details.number_of_episodes)) && details.number_of_episodes > 0
+            ? Number(details.number_of_episodes)
+            : current?.totalEpisodes || null;
+
         const entry = {
           id: details.id,
           title: details.name || details.title || 'Untitled',
@@ -335,6 +345,10 @@ export const UserProvider = ({ children }) => {
           season: normalizedSeason,
           episode: normalizedEpisode,
           ...(watchedEpisodes ? { watchedEpisodes } : {}),
+          watchedSeconds: current?.watchedSeconds || 0,
+          durationSeconds,
+          watchProgress: current?.watchProgress || 0,
+          ...(totalEpisodes ? { totalEpisodes } : {}),
           timestamp: Date.now(),
         };
 
@@ -349,6 +363,86 @@ export const UserProvider = ({ children }) => {
             ...prev.data,
             profiles: prev.data.profiles.map((p) =>
               p.id === currentProfile.id ? { ...p, history: newHistory } : p
+            ),
+          },
+        };
+      });
+    },
+    [updateState]
+  );
+
+  const updateWatchProgress = useCallback(
+    (mediaId, { deltaSeconds = 0, currentTime = null, duration = null, totalEpisodes = null } = {}) => {
+      if (!mediaId) return;
+      updateState((prev) => {
+        const currentProfile =
+          prev.data.profiles.find((p) => p.id === prev.activeProfileId) || prev.data.profiles[0];
+        if (!currentProfile) return prev;
+
+        const key = `${mediaId}`;
+        const current = currentProfile.history?.[key];
+        if (!current) return prev;
+
+        const prevWatchedSec = Number(current.watchedSeconds) || 0;
+        const nextWatchedSec =
+          typeof currentTime === 'number' && Number.isFinite(currentTime) && currentTime > 0
+            ? Math.max(prevWatchedSec, Math.round(currentTime))
+            : prevWatchedSec + Math.max(0, Math.round(deltaSeconds));
+
+        const defaultDur = current.media_type === 'tv' ? 42 * 60 : 90 * 60;
+        const effectiveDuration =
+          typeof duration === 'number' && Number.isFinite(duration) && duration >= 60
+            ? Math.round(duration)
+            : current.durationSeconds || defaultDur;
+
+        const effectiveTotalEps = totalEpisodes || current.totalEpisodes || null;
+        const watchedEpCount = Array.isArray(current.watchedEpisodes)
+          ? current.watchedEpisodes.length
+          : 0;
+        const seriesEpRatio =
+          current.media_type === 'tv' &&
+          watchedEpCount >= 2 &&
+          effectiveTotalEps &&
+          effectiveTotalEps > 0
+            ? watchedEpCount / effectiveTotalEps
+            : 0;
+
+        const timeRatio = effectiveDuration > 0 ? nextWatchedSec / effectiveDuration : 0;
+        const nextProgress = Math.min(
+          1,
+          Math.max(current.watchProgress || 0, timeRatio, seriesEpRatio)
+        );
+
+        if (
+          nextWatchedSec === prevWatchedSec &&
+          nextProgress === (current.watchProgress || 0) &&
+          effectiveDuration === current.durationSeconds
+        ) {
+          return prev;
+        }
+
+        const updatedEntry = {
+          ...current,
+          watchedSeconds: nextWatchedSec,
+          durationSeconds: effectiveDuration,
+          watchProgress: Number(nextProgress.toFixed(4)),
+          ...(effectiveTotalEps ? { totalEpisodes: effectiveTotalEps } : {}),
+        };
+
+        return {
+          ...prev,
+          data: {
+            ...prev.data,
+            profiles: prev.data.profiles.map((p) =>
+              p.id === currentProfile.id
+                ? {
+                    ...p,
+                    history: {
+                      ...currentProfile.history,
+                      [key]: updatedEntry,
+                    },
+                  }
+                : p
             ),
           },
         };
@@ -556,6 +650,7 @@ export const UserProvider = ({ children }) => {
         toggleFavorite,
         isFavorite,
         markWatched,
+        updateWatchProgress,
         removeFromHistory,
         clearHistory,
         getWatchedProgress,

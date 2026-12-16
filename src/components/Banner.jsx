@@ -16,6 +16,7 @@ import {
 import { useUser } from '../context/userContext';
 import { getVideos } from '../services/tmdb';
 import TrailerModal from './TrailerModal';
+import { requestAppFullscreen } from '../utils/fullscreen';
 
 const AUTO_PLAY_INTERVAL = 6500;
 
@@ -285,7 +286,12 @@ const Banner = ({
           <button
             type="button"
             className="banner-button play"
-            onClick={() => navigate(`/play/${itemMediaType}/${currentMovie.id}`)}
+            onClick={() => {
+              requestAppFullscreen();
+              navigate(`/play/${itemMediaType}/${currentMovie.id}`, {
+                state: { startFullscreen: true },
+              });
+            }}
             aria-label={`Play ${currentTitle}`}
           >
             <Play fill="currentColor" size={20} /> Play

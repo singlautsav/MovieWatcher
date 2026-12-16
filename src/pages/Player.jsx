@@ -1,8 +1,9 @@
 import { useEffect, useState, useRef, useMemo, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom';
 import { getDetails, getSeasonDetails } from '../services/tmdb';
 import {
+  ArrowLeft,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -16,6 +17,7 @@ import {
   Film,
   Tv,
   Maximize2,
+  Minimize2,
   Share2,
   RefreshCw,
   Plus,
@@ -23,6 +25,7 @@ import {
   RotateCcw,
   Home,
   Heart,
+  ListVideo,
 } from 'lucide-react';
 import { useUser } from '../context/userContext';
 import MovieCard from '../components/MovieCard';
@@ -37,6 +40,7 @@ import {
   analyzeAvailability,
   isFutureDate,
 } from '../services/availability';
+import { exitAppFullscreen, requestAppFullscreen } from '../utils/fullscreen';
 
 const parsePositiveInt = (value) => {
   if (value == null || value === '') return null;
@@ -67,13 +71,16 @@ const useIsMobile = () => {
 
 const Player = () => {
   const { type, id } = useParams();
+  const location = useLocation();
   const mediaType = type === 'tv' ? 'tv' : 'movie';
   const mediaKey = `${mediaType}:${id}`;
   const [searchParams, setSearchParams] = useSearchParams();
   const isMobile = useIsMobile();
+  const startFullscreenRequested = Boolean(location.state?.startFullscreen);
 
   const {
     markWatched,
+    updateWatchProgress,
     getWatchedProgress,
     toggleWatchlist,
     isInWatchlist,
@@ -118,10 +125,19 @@ const Player = () => {
   const [isOverviewExpanded, setIsOverviewExpanded] = useState(false);
   const [synopsisTab, setSynopsisTab] = useState('episode');
 
-  // Cinema Player features: Trailer, Theater mode, Sticky Mini-player, Share modal
+  // Cinema Player features: Trailer, Theater mode, Fullscreen mode, Sticky Mini-player, Share modal
   const [trailerModalOpen, setTrailerModalOpen] = useState(false);
   const [shareModalOpen, setShareModalOpen] = useState(false);
   const [theaterMode, setTheaterMode] = useState(false);
+  const [isImmersive, setIsImmersive] = useState(startFullscreenRequested);
+  const [isNativeFullscreen, setIsNativeFullscreen] = useState(false);
+  const [hudVisible, setHudVisible] = useState(true);
+  const [episodeDrawerOpen, setEpisodeDrawerOpen] = useState(false);
+  const [drawerSeason, setDrawerSeason] = useState(1);
+  const [drawerSeasonData, setDrawerSeasonData] = useState(null);
+  const [drawerSeasonLoading, setDrawerSeasonLoading] = useState(false);
+  const hudTimerRef = useRef(null);
+  const wasNativeFullscreenRef = useRef(false);
   const [isMiniPlayer, setIsMiniPlayer] = useState(false);
   const [miniDismissed, setMiniDismissed] = useState(false);
   const videoContainerRef = useRef(null);
@@ -130,6 +146,10 @@ const Player = () => {
 
   const searchParamsRef = useRef(searchParams);
   searchParamsRef.current = searchParams;
+  const locationStateRef = useRef(location.state);
+  locationStateRef.current = location.state;
+  const startFullscreenRef = useRef(startFullscreenRequested);
+  startFullscreenRef.current = startFullscreenRequested;
   const setSearchParamsRef = useRef(setSearchParams);
   setSearchParamsRef.current = setSearchParams;
   const getWatchedProgressRef = useRef(getWatchedProgress);
@@ -158,7 +178,7 @@ const Player = () => {
       const updated = new URLSearchParams(current);
       updated.set('s', String(nextSeason));
       updated.set('e', String(nextEpisode));
-      setSearchParamsRef.current(updated, { replace: true });
+      setSearchParamsRef.current(updated, { replace: true, state: locationStateRef.current });
     },
     [mediaType]
   );
@@ -242,9 +262,9 @@ const Player = () => {
     };
   }, [serverDropdownOpen]);
 
-  // Prevent background scroll when mobile bottom sheet is open
+  // Prevent background scroll when mobile bottom sheet or immersive fullscreen player is open
   useEffect(() => {
-    if (serverDropdownOpen && isMobile) {
+    if ((serverDropdownOpen && isMobile) || isImmersive) {
       document.body.style.overflow = 'hidden';
     } else if (!trailerModalOpen && !shareModalOpen) {
       document.body.style.overflow = '';
@@ -254,7 +274,58 @@ const Player = () => {
         document.body.style.overflow = '';
       }
     };
-  }, [serverDropdownOpen, isMobile, trailerModalOpen, shareModalOpen]);
+  }, [serverDropdownOpen, isMobile, trailerModalOpen, shareModalOpen, isImmersive]);
+
+  const enterFullscreenPlayer = useCallback(() => {
+    setIsMiniPlayer(false);
+    setTheaterMode(false);
+    setIsImmersive(true);
+    setHudVisible(true);
+    requestAppFullscreen();
+  }, []);
+
+  const exitFullscreenPlayer = useCallback(() => {
+    setEpisodeDrawerOpen(false);
+    setIsImmersive(false);
+    exitAppFullscreen();
+  }, []);
+
+  const revealHudTemporarily = useCallback(() => {
+    setHudVisible(true);
+    if (hudTimerRef.current) clearTimeout(hudTimerRef.current);
+    hudTimerRef.current = setTimeout(() => {
+      setHudVisible(false);
+    }, 3200);
+  }, []);
+
+  useEffect(() => {
+    if (!isImmersive) {
+      if (hudTimerRef.current) clearTimeout(hudTimerRef.current);
+      setHudVisible(true);
+      setEpisodeDrawerOpen(false);
+      return undefined;
+    }
+    revealHudTemporarily();
+    return () => {
+      if (hudTimerRef.current) clearTimeout(hudTimerRef.current);
+    };
+  }, [isImmersive, revealHudTemporarily]);
+
+  // Sync native browser Fullscreen API state with immersive cinema overlay
+  useEffect(() => {
+    const handleFullscreenChange = () => {
+      const active = Boolean(document.fullscreenElement);
+      setIsNativeFullscreen(active);
+      if (active) {
+        wasNativeFullscreenRef.current = true;
+      } else if (wasNativeFullscreenRef.current) {
+        wasNativeFullscreenRef.current = false;
+        setIsImmersive(false);
+      }
+    };
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+    return () => document.removeEventListener('fullscreenchange', handleFullscreenChange);
+  }, []);
 
   // Cross-title state isolation, synchronous TV episode resolution & details fetch
   useEffect(() => {
@@ -263,6 +334,9 @@ const Player = () => {
 
     manualServerPickRef.current = false;
     autoFailoverEpisodeRef.current = '';
+    setEpisodeDrawerOpen(false);
+    setDrawerSeasonData(null);
+    setIsImmersive(startFullscreenRef.current);
     setDetails(null);
     setDetailsError(false);
     setSeasonData(null);
@@ -362,6 +436,43 @@ const Player = () => {
     };
   }, [mediaType, id, mediaKey, resolvedMediaKey, season, details, seasonRetryCount]);
 
+  // Fetch season episodes for the in-fullscreen Episode Drawer without interrupting active playback
+  useEffect(() => {
+    if (mediaType !== 'tv' || !episodeDrawerOpen || !details || String(details.id) !== String(id)) {
+      return undefined;
+    }
+    if (drawerSeason === season) {
+      setDrawerSeasonData(seasonData);
+      setDrawerSeasonLoading(false);
+      return undefined;
+    }
+
+    const controller = new AbortController();
+    let cancelled = false;
+    setDrawerSeasonLoading(true);
+    getSeasonDetails(id, drawerSeason, { signal: controller.signal })
+      .then((data) => {
+        if (!cancelled && !controller.signal.aborted) {
+          setDrawerSeasonData(data || null);
+        }
+      })
+      .catch(() => {
+        if (!cancelled && !controller.signal.aborted) {
+          setDrawerSeasonData(null);
+        }
+      })
+      .finally(() => {
+        if (!cancelled && !controller.signal.aborted) {
+          setDrawerSeasonLoading(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [mediaType, id, details, episodeDrawerOpen, drawerSeason, season, seasonData]);
+
   // Save to Continue Watching history ONLY after details for active (type, id) load & TV pos resolves
   useEffect(() => {
     if (!details || String(details.id) !== String(id)) return;
@@ -373,6 +484,74 @@ const Player = () => {
       markWatched(details, 'movie', null, null);
     }
   }, [details, id, mediaType, mediaKey, resolvedMediaKey, season, episode, markWatched]);
+
+  // Track active visible playback time & embed postMessage progress for 30% recommendation gating
+  useEffect(() => {
+    if (!details || String(details.id) !== String(id)) return undefined;
+    if (resolvedMediaKey !== mediaKey) return undefined;
+
+    const activeEpisodeObj = seasonData?.episodes?.find((e) => e.episode_number === episode);
+    const epRuntimeMin =
+      mediaType === 'tv'
+        ? activeEpisodeObj?.runtime || details.episode_run_time?.[0] || 42
+        : details.runtime || 90;
+    const durationSeconds = Math.max(60, Math.round(Number(epRuntimeMin) * 60));
+    const totalEpisodes =
+      mediaType === 'tv' && Number(details.number_of_episodes) > 0
+        ? Number(details.number_of_episodes)
+        : null;
+
+    let lastTick = Date.now();
+    const flushElapsed = () => {
+      const now = Date.now();
+      const elapsedSec = Math.floor((now - lastTick) / 1000);
+      lastTick = now;
+      if (elapsedSec > 0 && document.visibilityState === 'visible') {
+        updateWatchProgress(details.id, {
+          deltaSeconds: elapsedSec,
+          duration: durationSeconds,
+          totalEpisodes,
+        });
+      }
+    };
+
+    const interval = setInterval(flushElapsed, 15000);
+    const handleVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        flushElapsed();
+      } else {
+        lastTick = Date.now();
+      }
+    };
+    const handleMessage = (event) => {
+      try {
+        const raw = typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
+        if (!raw || typeof raw !== 'object') return;
+        const payload = raw.data && typeof raw.data === 'object' ? raw.data : raw;
+        const cur = Number(payload.currentTime ?? payload.progress?.watched);
+        const dur = Number(payload.duration ?? payload.progress?.duration);
+        if (Number.isFinite(cur) && cur > 0 && Number.isFinite(dur) && dur >= 60) {
+          updateWatchProgress(details.id, {
+            currentTime: cur,
+            duration: dur,
+            totalEpisodes,
+          });
+        }
+      } catch {
+        // Ignore non-JSON or unrelated cross-origin postMessage events
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('message', handleMessage);
+
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('message', handleMessage);
+      flushElapsed();
+    };
+  }, [details, id, mediaType, mediaKey, resolvedMediaKey, seasonData, episode, updateWatchProgress]);
 
   const imdbId = details?.imdb_id || details?.external_ids?.imdb_id || null;
   const activeSeasonParam = mediaType === 'tv' ? season : null;
@@ -548,16 +727,22 @@ const Player = () => {
 
     let nextTarget = null;
     if (currentIdx !== -1 && currentIdx < episodes.length - 1) {
-      const nextEpObj = episodes[currentIdx + 1];
-      nextTarget = {
-        season,
-        episode: nextEpObj.episode_number,
-        epObj: nextEpObj,
-        isNextSeason: false,
-      };
-    } else if (seasonIdx !== -1 && seasonIdx < validSeasons.length - 1) {
+      const nextAiredEp = episodes
+        .slice(currentIdx + 1)
+        .find((ep) => !ep.air_date || !isFutureDate(ep.air_date));
+      if (nextAiredEp) {
+        nextTarget = {
+          season,
+          episode: nextAiredEp.episode_number,
+          epObj: nextAiredEp,
+          isNextSeason: false,
+        };
+      }
+    }
+    if (!nextTarget && seasonIdx !== -1 && seasonIdx < validSeasons.length - 1) {
       const nextSeasonObj = validSeasons[seasonIdx + 1];
-      if (nextSeasonObj.episode_count == null || nextSeasonObj.episode_count > 0) {
+      const seasonAired = !nextSeasonObj.air_date || !isFutureDate(nextSeasonObj.air_date);
+      if (seasonAired && (nextSeasonObj.episode_count == null || nextSeasonObj.episode_count > 0)) {
         nextTarget = {
           season: nextSeasonObj.season_number,
           episode: 1,
@@ -613,12 +798,17 @@ const Player = () => {
     selectTvPosition(target.season, lastEp);
   }, [mediaType, episodeNavigation.prev, id, selectTvPosition]);
 
-  // Keyboard shortcuts (t: Theater, n: Next Server, [/]: Prev/Next Episode, Escape: exit)
+  // Keyboard shortcuts (f: Fullscreen, e: Episodes Drawer, t: Theater, n: Next Server, [/]: Prev/Next Episode, Escape: exit)
   useEffect(() => {
     const handleKeyDown = (e) => {
       if (e.key === 'Escape') {
+        if (episodeDrawerOpen) {
+          setEpisodeDrawerOpen(false);
+          return;
+        }
         if (serverDropdownOpen) setServerDropdownOpen(false);
         if (theaterMode) setTheaterMode(false);
+        if (isImmersive) exitFullscreenPlayer();
         return;
       }
 
@@ -635,7 +825,18 @@ const Player = () => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
 
       const lower = e.key.toLowerCase();
-      if (lower === 't') {
+      if (lower === 'f') {
+        e.preventDefault();
+        if (isImmersive) exitFullscreenPlayer();
+        else enterFullscreenPlayer();
+      } else if (lower === 'e' && mediaType === 'tv' && isImmersive) {
+        e.preventDefault();
+        setEpisodeDrawerOpen((prev) => {
+          const next = !prev;
+          if (next) setDrawerSeason(season);
+          return next;
+        });
+      } else if (lower === 't') {
         e.preventDefault();
         setTheaterMode((prev) => !prev);
       } else if (lower === 'n') {
@@ -655,7 +856,12 @@ const Player = () => {
   }, [
     serverDropdownOpen,
     theaterMode,
+    isImmersive,
+    episodeDrawerOpen,
+    season,
     mediaType,
+    enterFullscreenPlayer,
+    exitFullscreenPlayer,
     handleNextServer,
     handlePrevEpisode,
     handleNextEpisode,
@@ -665,6 +871,18 @@ const Player = () => {
     () => (details ? analyzeAvailability(details, mediaType, watchRegion) : null),
     [details, mediaType, watchRegion]
   );
+
+  // If a title turns out to be unreleased/theatrical-only or details fail, drop out of immersive fullscreen
+  useEffect(() => {
+    if (
+      isImmersive &&
+      (detailsError ||
+        (availability &&
+          (availability.status === 'theatrical_only' || availability.status === 'upcoming')))
+    ) {
+      exitFullscreenPlayer();
+    }
+  }, [isImmersive, detailsError, availability, exitFullscreenPlayer]);
 
   if (detailsError) {
     return (
@@ -695,18 +913,18 @@ const Player = () => {
   if (!details || String(details.id) !== String(id)) {
     return (
       <div
-        className="player-page page-enter"
+        className={`player-page page-enter ${isImmersive ? 'immersive-loading' : ''}`}
         style={{
           display: 'flex',
           flexDirection: 'column',
           alignItems: 'center',
           justifyContent: 'center',
-          minHeight: '60vh',
+          minHeight: isImmersive ? '100vh' : '60vh',
         }}
       >
         <div className="loading-spinner" />
         <p style={{ color: 'var(--text-muted)', marginTop: '1rem', fontSize: '0.95rem' }}>
-          Loading Media Details...
+          {isImmersive ? 'Starting Playback...' : 'Loading Media Details...'}
         </p>
       </div>
     );
@@ -731,14 +949,14 @@ const Player = () => {
 
   // Watched episode status using watchedEpisodes array (fallback to legacy season/episode)
   const hasWatchedArray = Array.isArray(progress?.watchedEpisodes);
-  const isEpisodeWatched = (epNum) => {
+  const isEpisodeWatched = (epNum, targetSeason = season) => {
     if (hasWatchedArray) {
-      return progress.watchedEpisodes.includes(`${season}-${epNum}`);
+      return progress.watchedEpisodes.includes(`${targetSeason}-${epNum}`);
     }
     return Boolean(
       progress &&
-        (progress.season > season ||
-          (progress.season === season && progress.episode >= epNum))
+        (progress.season > targetSeason ||
+          (progress.season === targetSeason && progress.episode >= epNum))
     );
   };
 
@@ -1115,6 +1333,15 @@ const Player = () => {
             )}
             <button
               type="button"
+              className={`player-tool-pill ${isImmersive ? 'active' : ''}`}
+              onClick={() => (isImmersive ? exitFullscreenPlayer() : enterFullscreenPlayer())}
+              title="Fullscreen Player (f)"
+            >
+              {isImmersive ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+              <span>Fullscreen</span>
+            </button>
+            <button
+              type="button"
               className={`player-tool-pill player-tool-theater ${theaterMode ? 'active' : ''}`}
               onClick={() => setTheaterMode((prev) => !prev)}
               title={theaterMode ? 'Exit Theater Mode (Esc / t)' : 'Cinematic Theater Mode (t)'}
@@ -1211,19 +1438,205 @@ const Player = () => {
         </div>
       )}
 
-      {/* Video Container with Sticky Mini-Player & Theater Mode */}
+      {/* Video Container with Immersive Fullscreen, Sticky Mini-Player & Theater Mode */}
       <div
         ref={videoContainerRef}
+        onMouseMove={isImmersive ? revealHudTemporarily : undefined}
+        onTouchStart={isImmersive ? revealHudTemporarily : undefined}
         className={`video-container-wrapper ${isMiniPlayer ? 'mini-active' : ''} ${
           theaterMode ? 'theater-player' : ''
-        }`}
+        } ${isImmersive ? 'immersive-fullscreen' : ''}`}
       >
         {isMiniPlayer && <div className="video-container-spacer" />}
 
         <div
           className={`video-container glass-panel ${isMiniPlayer ? 'sticky-mini-player' : ''}`}
         >
-          {isMiniPlayer && (
+          {isImmersive && (
+            <div
+              className={`immersive-player-hud ${hudVisible || episodeDrawerOpen ? 'visible' : 'hidden'}`}
+              onMouseEnter={() => {
+                if (hudTimerRef.current) clearTimeout(hudTimerRef.current);
+                setHudVisible(true);
+              }}
+              onMouseLeave={revealHudTemporarily}
+            >
+              <div className="immersive-hud-left">
+                <button
+                  type="button"
+                  className="immersive-hud-btn"
+                  onClick={exitFullscreenPlayer}
+                  aria-label="Exit fullscreen to details"
+                >
+                  <ArrowLeft size={16} />
+                  <span>Details</span>
+                </button>
+                <div className="immersive-hud-title">
+                  <span>{details.title || details.name}</span>
+                  {mediaType === 'tv' && (
+                    <span className="immersive-hud-ep">
+                      S{season} E{episode}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div className="immersive-hud-actions">
+                {mediaType === 'tv' && validSeasons.length > 0 && (
+                  <button
+                    type="button"
+                    className={`immersive-hud-btn ${episodeDrawerOpen ? 'active' : ''}`}
+                    onClick={() => {
+                      setEpisodeDrawerOpen((prev) => {
+                        const next = !prev;
+                        if (next) setDrawerSeason(season);
+                        return next;
+                      });
+                    }}
+                    aria-expanded={episodeDrawerOpen}
+                    aria-label="Toggle episodes picker"
+                    title="Select Season & Episode (e)"
+                  >
+                    <ListVideo size={15} />
+                    <span>Episodes</span>
+                  </button>
+                )}
+                {mediaType === 'tv' && episodeNavigation.next && (
+                  <button
+                    type="button"
+                    className="immersive-hud-btn"
+                    onClick={handleNextEpisode}
+                    aria-label="Next Episode in fullscreen"
+                  >
+                    <SkipForward size={14} />
+                    <span>Next Ep</span>
+                  </button>
+                )}
+                {workingProviders.length > 1 && (
+                  <button
+                    type="button"
+                    className="immersive-hud-btn"
+                    onClick={handleNextServer}
+                    title={`Active: ${currentProvider?.name || 'Server 1'} — click to switch`}
+                  >
+                    <RefreshCw size={14} />
+                    <span>{currentProvider?.name || 'Server 1'}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="immersive-hud-btn"
+                  onClick={() =>
+                    isNativeFullscreen ? exitAppFullscreen() : requestAppFullscreen()
+                  }
+                  aria-label={isNativeFullscreen ? 'Exit OS fullscreen' : 'Enter OS fullscreen'}
+                  title={isNativeFullscreen ? 'Exit OS Fullscreen' : 'OS Fullscreen'}
+                >
+                  {isNativeFullscreen ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {isImmersive && mediaType === 'tv' && episodeDrawerOpen && (
+            <aside
+              className="immersive-episodes-drawer glass-panel"
+              aria-label="Fullscreen episode selector"
+              onMouseEnter={() => {
+                if (hudTimerRef.current) clearTimeout(hudTimerRef.current);
+                setHudVisible(true);
+              }}
+            >
+              <div className="immersive-drawer-header">
+                <div className="immersive-drawer-heading">
+                  <ListVideo size={17} color="var(--primary)" />
+                  <h3>Seasons &amp; Episodes</h3>
+                </div>
+                <button
+                  type="button"
+                  className="immersive-drawer-close"
+                  onClick={() => setEpisodeDrawerOpen(false)}
+                  aria-label="Close episodes drawer"
+                >
+                  <X size={17} />
+                </button>
+              </div>
+
+              <div className="immersive-drawer-seasons" role="tablist" aria-label="Seasons">
+                {validSeasons.map((s) => (
+                  <button
+                    key={s.season_number}
+                    type="button"
+                    role="tab"
+                    aria-selected={s.season_number === drawerSeason}
+                    className={`season-tab-btn ${s.season_number === drawerSeason ? 'active' : ''}`}
+                    onClick={() => setDrawerSeason(s.season_number)}
+                  >
+                    Season {s.season_number}
+                  </button>
+                ))}
+              </div>
+
+              <div className="immersive-drawer-list">
+                {drawerSeasonLoading ? (
+                  <div className="loading-spinner" />
+                ) : (drawerSeasonData?.episodes || []).length === 0 ? (
+                  <p className="immersive-drawer-empty">No episodes available for Season {drawerSeason}.</p>
+                ) : (
+                  (drawerSeasonData?.episodes || []).map((ep) => {
+                    const isCurrent =
+                      drawerSeason === season && ep.episode_number === episode;
+                    const watched = isEpisodeWatched(ep.episode_number, drawerSeason);
+                    const unaired = Boolean(ep.air_date && isFutureDate(ep.air_date));
+
+                    return (
+                      <button
+                        key={`${drawerSeason}-${ep.episode_number}`}
+                        type="button"
+                        disabled={unaired}
+                        className={`immersive-drawer-ep ${isCurrent ? 'active' : ''} ${unaired ? 'unaired' : ''}`}
+                        onClick={() => {
+                          selectTvPosition(drawerSeason, ep.episode_number);
+                          setEpisodeDrawerOpen(false);
+                        }}
+                      >
+                        <div className="immersive-drawer-thumb">
+                          {ep.still_path ? (
+                            <img
+                              src={`https://image.tmdb.org/t/p/w300${ep.still_path}`}
+                              alt={ep.name || `Episode ${ep.episode_number}`}
+                              loading="lazy"
+                            />
+                          ) : (
+                            <div className="immersive-drawer-thumb-empty">E{ep.episode_number}</div>
+                          )}
+                          {isCurrent && <span className="immersive-drawer-playing">Playing</span>}
+                        </div>
+                        <div className="immersive-drawer-ep-info">
+                          <div className="immersive-drawer-ep-top">
+                            <span className="immersive-drawer-ep-num">
+                              S{drawerSeason} E{ep.episode_number}
+                            </span>
+                            {unaired ? (
+                              <span className="immersive-drawer-unaired">Airs {ep.air_date}</span>
+                            ) : watched ? (
+                              <span className="immersive-drawer-watched">
+                                <CheckCircle2 size={12} /> Watched
+                              </span>
+                            ) : null}
+                          </div>
+                          <h4>{ep.name || `Episode ${ep.episode_number}`}</h4>
+                          {ep.overview && <p>{ep.overview}</p>}
+                        </div>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </aside>
+          )}
+
+          {isMiniPlayer && !isImmersive && (
             <div className="mini-player-topbar">
               <span className="mini-player-title" title={details.title || details.name}>
                 {details.title || details.name}{' '}
@@ -1278,7 +1691,7 @@ const Player = () => {
               key={iframeKey}
               src={iframeSrc}
               allowFullScreen
-              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+              allow="autoplay; fullscreen; encrypted-media; accelerometer; clipboard-write; gyroscope; picture-in-picture; web-share"
               referrerPolicy="origin"
               title="Video Player"
               loading="eager"
@@ -1556,13 +1969,15 @@ const Player = () => {
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
               {seasonData?.episodes?.map((ep) => {
                 const watched = isEpisodeWatched(ep.episode_number);
+                const unaired = Boolean(ep.air_date && isFutureDate(ep.air_date));
                 return (
                   <button
                     key={ep.episode_number}
                     type="button"
+                    disabled={unaired}
                     className={`episode-card-compact ${
                       ep.episode_number === episode ? 'active' : ''
-                    }`}
+                    } ${unaired ? 'unaired' : ''}`}
                     onClick={() => selectTvPosition(season, ep.episode_number)}
                   >
                     <div className="episode-compact-thumb">
@@ -1596,6 +2011,7 @@ const Player = () => {
                     <div className="episode-compact-info">
                       <div className="episode-compact-badge">
                         S{season} E{ep.episode_number}
+                        {unaired ? ` • Airs ${ep.air_date}` : ''}
                       </div>
                       <h4>{ep.name || `Episode ${ep.episode_number}`}</h4>
                       {ep.overview && <p>{ep.overview}</p>}
@@ -1608,11 +2024,13 @@ const Player = () => {
             <div className="episodes-grid">
               {seasonData?.episodes?.map((ep) => {
                 const watched = isEpisodeWatched(ep.episode_number);
+                const unaired = Boolean(ep.air_date && isFutureDate(ep.air_date));
                 return (
                   <button
                     key={ep.episode_number}
                     type="button"
-                    className={`episode-card ${ep.episode_number === episode ? 'active' : ''}`}
+                    disabled={unaired}
+                    className={`episode-card ${ep.episode_number === episode ? 'active' : ''} ${unaired ? 'unaired' : ''}`}
                     onClick={() => selectTvPosition(season, ep.episode_number)}
                   >
                     <div className="episode-thumbnail">
@@ -1640,11 +2058,13 @@ const Player = () => {
                       <div className="episode-number-badge">
                         S{season} E{ep.episode_number}
                       </div>
-                      {watched && (
+                      {unaired ? (
+                        <div className="episode-unaired-badge">Airs {ep.air_date}</div>
+                      ) : watched ? (
                         <div className="episode-watched-badge">
                           <CheckCircle2 size={12} /> Watched
                         </div>
-                      )}
+                      ) : null}
                     </div>
                     <div className="episode-info">
                       <h4 className="episode-title">

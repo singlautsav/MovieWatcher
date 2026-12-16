@@ -2,7 +2,9 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor, fireEvent, act } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import Player from '../../src/pages/Player';
+import MovieCard from '../../src/components/MovieCard';
 import { UserProvider } from '../../src/context/UserContext.jsx';
+import { saveUserData } from '../../src/services/storage';
 import { clearTMDBCache } from '../../src/services/tmdb';
 import { clearProviderProbeCache } from '../../src/services/providers';
 
@@ -463,5 +465,175 @@ describe('Player workflows', () => {
     expect(screen.getByText('21 Reachable')).toBeInTheDocument();
     expect(detailsCalls).toBe(1);
     expect(season1Calls).toBe(1);
+  });
+
+  it('starts directly in immersive fullscreen on 1-click MovieCard launch and exits cleanly to details', async () => {
+    const requestFullscreenMock = vi.fn().mockResolvedValue(undefined);
+    const originalRequestFullscreen = document.documentElement.requestFullscreen;
+    document.documentElement.requestFullscreen = requestFullscreenMock;
+
+    try {
+      const fetchMock = vi.fn(async (url) => {
+        if (url.includes('/movie/550')) {
+          return { ok: true, status: 200, json: async () => MOVIE_550 };
+        }
+        return { type: 'opaque', status: 0 };
+      });
+      vi.stubGlobal('fetch', fetchMock);
+
+      render(
+        <UserProvider>
+          <MemoryRouter initialEntries={['/']}>
+            <Routes>
+              <Route
+                path="/"
+                element={
+                  <MovieCard
+                    item={{
+                      id: 550,
+                      title: 'Fight Club',
+                      media_type: 'movie',
+                      poster_path: '/fc.jpg',
+                      vote_average: 8.4,
+                    }}
+                    type="movie"
+                  />
+                }
+              />
+              <Route path="/play/:type/:id" element={<Player />} />
+            </Routes>
+          </MemoryRouter>
+        </UserProvider>
+      );
+
+      fireEvent.click(screen.getByRole('link', { name: /Fight Club/i }));
+      expect(requestFullscreenMock).toHaveBeenCalledTimes(1);
+
+      expect(await screen.findByRole('heading', { name: 'Fight Club' })).toBeInTheDocument();
+      const exitBtn = await screen.findByRole('button', { name: 'Exit fullscreen to details' });
+      expect(exitBtn.closest('.video-container-wrapper')).toHaveClass('immersive-fullscreen');
+
+      fireEvent.click(exitBtn);
+      expect(screen.queryByRole('button', { name: 'Exit fullscreen to details' })).not.toBeInTheDocument();
+
+      // Re-enter fullscreen via "f" shortcut
+      fireEvent.keyDown(window, { key: 'f' });
+      expect(await screen.findByRole('button', { name: 'Exit fullscreen to details' })).toBeInTheDocument();
+    } finally {
+      document.documentElement.requestFullscreen = originalRequestFullscreen;
+    }
+  });
+
+  it('resumes TV from saved episode in fullscreen, browses seasons in drawer without interrupting, and skips unaired episodes', async () => {
+    const futureDate = new Date();
+    futureDate.setDate(futureDate.getDate() + 14);
+    const futureISO = `${futureDate.getFullYear()}-${String(futureDate.getMonth() + 1).padStart(2, '0')}-${String(futureDate.getDate()).padStart(2, '0')}`;
+
+    saveUserData({
+      profiles: [
+        {
+          id: 'default',
+          name: 'Personal',
+          color: '#e50914',
+          watchlist: [],
+          ratings: {},
+          history: {
+            1399: {
+              id: 1399,
+              title: 'Game of Thrones',
+              media_type: 'tv',
+              season: 2,
+              episode: 1,
+              watchedEpisodes: ['1-1', '1-2', '2-1'],
+              timestamp: Date.now(),
+            },
+          },
+        },
+      ],
+    });
+
+    const fetchMock = vi.fn(async (url) => {
+      if (url.includes('/tv/1399/season/1')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ season_number: 1, ...TV_1399_SEASONS[1] }),
+        };
+      }
+      if (url.includes('/tv/1399/season/2')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            season_number: 2,
+            episodes: [
+              { episode_number: 1, name: 'The North Remembers', air_date: '2012-04-01' },
+              { episode_number: 2, name: 'Unaired Finale', air_date: futureISO },
+            ],
+          }),
+        };
+      }
+      if (url.includes('/tv/1399')) {
+        return { ok: true, status: 200, json: async () => TV_1399 };
+      }
+      return { type: 'opaque', status: 0 };
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <UserProvider>
+        <MemoryRouter initialEntries={['/']}>
+          <LocationProbe />
+          <Routes>
+            <Route
+              path="/"
+              element={
+                <MovieCard
+                  item={{
+                    id: 1399,
+                    name: 'Game of Thrones',
+                    media_type: 'tv',
+                    poster_path: '/got.jpg',
+                    vote_average: 8.4,
+                  }}
+                  type="tv"
+                />
+              }
+            />
+            <Route path="/play/:type/:id" element={<Player />} />
+          </Routes>
+        </MemoryRouter>
+      </UserProvider>
+    );
+
+    // MovieCard smartly displays & links to saved S2 E1
+    expect(screen.getByText('S2 E1')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('link', { name: /Game of Thrones/i }));
+
+    await screen.findByRole('heading', { name: 'Game of Thrones' });
+    expect(screen.getByTestId('location-probe')).toHaveTextContent('/play/tv/1399?s=2&e=1');
+
+    // Unaired S2 E2 is skipped by Next Episode (disabled)
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Next Episode' })).toBeDisabled();
+    });
+
+    // Open Episodes drawer inside fullscreen
+    fireEvent.click(screen.getByRole('button', { name: 'Toggle episodes picker' }));
+    const drawer = await screen.findByRole('complementary', { name: 'Fullscreen episode selector' });
+    expect(drawer).toHaveTextContent(`Airs ${futureISO}`);
+
+    // Browse Season 1 tab in drawer WITHOUT interrupting active S2 E1 playback
+    const s1Tab = drawer.querySelector('[role="tab"]');
+    fireEvent.click(s1Tab);
+    expect(await screen.findByText('The Kingsroad')).toBeInTheDocument();
+    expect(screen.getByTestId('location-probe')).toHaveTextContent('/play/tv/1399?s=2&e=1');
+
+    // Select S1 E2 inside drawer -> switches playback while staying in fullscreen
+    fireEvent.click(screen.getByRole('button', { name: /S1 E2/i }));
+    await waitFor(() => {
+      expect(screen.getByTestId('location-probe')).toHaveTextContent('/play/tv/1399?s=1&e=2');
+    });
+    expect(screen.getByRole('button', { name: 'Exit fullscreen to details' })).toBeInTheDocument();
   });
 });

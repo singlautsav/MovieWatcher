@@ -361,4 +361,38 @@ describe('UserProvider and useUser', () => {
     expect(latestCtx.isFavorite(157336)).toBe(false);
     expect(latestCtx.activeProfile.favorites).toHaveLength(0);
   });
+
+  it('tracks watchProgress via updateWatchProgress and preserves it across markWatched calls', () => {
+    mountProvider();
+
+    act(() => {
+      latestCtx.markWatched(
+        { id: 550, title: 'Fight Club', runtime: 100, genres: [{ id: 18 }] },
+        'movie'
+      );
+    });
+    expect(latestCtx.getWatchedProgress(550)).toMatchObject({
+      watchedSeconds: 0,
+      durationSeconds: 6000,
+      watchProgress: 0,
+    });
+
+    // Simulate watching 30 minutes (1800 / 6000 = 0.30)
+    act(() => {
+      latestCtx.updateWatchProgress(550, { deltaSeconds: 1800 });
+    });
+    expect(latestCtx.getWatchedProgress(550)).toMatchObject({
+      watchedSeconds: 1800,
+      watchProgress: 0.3,
+    });
+
+    // Reopening the title later must preserve accumulated watchProgress
+    act(() => {
+      latestCtx.markWatched(
+        { id: 550, title: 'Fight Club', runtime: 100, genres: [{ id: 18 }] },
+        'movie'
+      );
+    });
+    expect(latestCtx.getWatchedProgress(550).watchProgress).toBe(0.3);
+  });
 });

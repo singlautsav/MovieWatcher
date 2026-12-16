@@ -222,6 +222,7 @@ describe('recommendations service', () => {
           genre_ids: [878], // Sci-Fi (878 -> TV 10765)
           original_language: 'ko',
           vote_average: 8.4,
+          watchProgress: 0.65,
           timestamp: now - 86400000,
         },
       },

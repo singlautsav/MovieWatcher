@@ -746,4 +746,71 @@ describe('Best Favorites & Rating-driven recommendations', () => {
     stored = JSON.parse(localStorage.getItem('movieWatcherData'));
     expect(stored.profiles[0].ratings['550'].rating).toBe(5);
   });
+
+  it('ignores history items below 30% watched unless rated/favorited, and activates once >= 30% is watched', async () => {
+    const fetchMock = vi.fn(async (url) => {
+      if (url.includes('/movie/550/recommendations')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            results: [
+              {
+                id: 680,
+                title: 'Pulp Fiction',
+                poster_path: '/pf.jpg',
+                genre_ids: [53, 80],
+                release_date: '1994-10-14',
+                vote_average: 8.5,
+                vote_count: 25000,
+                popularity: 85,
+              },
+            ],
+          }),
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({ results: [] }) };
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    // Just opened (5% watched) -> must NOT trigger recommendations or taste summary
+    const shallowProfile = {
+      id: 'shallow',
+      watchlist: [],
+      favorites: [],
+      ratings: {},
+      history: {
+        550: {
+          id: 550,
+          title: 'Fight Club',
+          media_type: 'movie',
+          genre_ids: [18],
+          watchProgress: 0.05,
+          watchedSeconds: 300,
+          durationSeconds: 6000,
+          timestamp: Date.now(),
+        },
+      },
+    };
+
+    expect(getUserTasteSummary(shallowProfile).signalCount).toBe(0);
+    expect(await generateRecommendations(shallowProfile)).toEqual({ movies: [], tv: [] });
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    // Watched >= 30% -> now qualifies and drives recommendations
+    const qualifiedProfile = {
+      ...shallowProfile,
+      history: {
+        550: {
+          ...shallowProfile.history[550],
+          watchProgress: 0.35,
+          watchedSeconds: 2100,
+        },
+      },
+    };
+
+    expect(getUserTasteSummary(qualifiedProfile).signalCount).toBe(1);
+    const recs = await generateRecommendations(qualifiedProfile);
+    expect(recs.movies.map((m) => m.id)).toContain(680);
+  });
 });

@@ -2,17 +2,21 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useUser } from '../context/userContext';
 import { Plus, Check, X, Film } from 'lucide-react';
+import { requestAppFullscreen } from '../utils/fullscreen';
 
 const MovieCard = ({ item, type, isLargeRow, onRemove, showProgress }) => {
-  const { toggleWatchlist, isInWatchlist, getTitleRating } = useUser();
+  const { toggleWatchlist, isInWatchlist, getTitleRating, getWatchedProgress } = useUser();
   const [imgFailed, setImgFailed] = useState(false);
   const mediaType =
     item.media_type || type || (item.first_air_date && !item.release_date ? 'tv' : 'movie');
   const saved = isInWatchlist(item.id);
   const personalRating = getTitleRating(item.id);
+  const savedProgress = mediaType === 'tv' ? getWatchedProgress(item.id) : null;
+  const resumeSeason = item.season ?? savedProgress?.season ?? null;
+  const resumeEpisode = item.episode ?? savedProgress?.episode ?? null;
   const title = item.title || item.name || 'Untitled';
   const showEpisodeBadge =
-    mediaType === 'tv' && item.season != null && item.episode != null;
+    mediaType === 'tv' && resumeSeason != null && resumeEpisode != null;
 
   const imagePath = isLargeRow ? item.poster_path : item.backdrop_path || item.poster_path;
   const imageUrl = imagePath ? `https://image.tmdb.org/t/p/w500${imagePath}` : null;
@@ -38,11 +42,20 @@ const MovieCard = ({ item, type, isLargeRow, onRemove, showProgress }) => {
   };
 
   const playUrl = showEpisodeBadge
-    ? `/play/tv/${item.id}?s=${item.season}&e=${item.episode}`
+    ? `/play/tv/${item.id}?s=${resumeSeason}&e=${resumeEpisode}`
     : `/play/${mediaType}/${item.id}`;
+  const canStartFullscreen =
+    item._availabilityStatus !== 'theatrical_only' && item._availabilityStatus !== 'upcoming';
 
   return (
-    <Link to={playUrl} className={`row-card ${isLargeRow ? 'row-card-large' : ''}`}>
+    <Link
+      to={playUrl}
+      state={canStartFullscreen ? { startFullscreen: true } : undefined}
+      onClick={() => {
+        if (canStartFullscreen) requestAppFullscreen();
+      }}
+      className={`row-card ${isLargeRow ? 'row-card-large' : ''}`}
+    >
       <div style={{ position: 'relative' }}>
         {imageUrl && !imgFailed ? (
           <img
@@ -116,7 +129,15 @@ const MovieCard = ({ item, type, isLargeRow, onRemove, showProgress }) => {
               backdropFilter: 'blur(4px)',
             }}
           >
-            S{item.season} E{item.episode}
+            S{resumeSeason} E{resumeEpisode}
+          </div>
+        )}
+        {showProgress && item.watchProgress > 0 && (
+          <div className="card-watch-progress-track" aria-hidden="true">
+            <div
+              className="card-watch-progress-fill"
+              style={{ width: `${Math.min(100, Math.round(item.watchProgress * 100))}%` }}
+            />
           </div>
         )}
       </div>

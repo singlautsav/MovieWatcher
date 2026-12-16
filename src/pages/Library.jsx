@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { useUser } from '../context/userContext';
+import { requestAppFullscreen } from '../utils/fullscreen';
 
 const formatRelativeTime = (timestamp) => {
   if (!timestamp) return 'Recently';
@@ -242,7 +243,12 @@ const Library = () => {
 
               return (
                 <article key={`hist-${mediaType}-${item.id}`} className="library-card glass-panel">
-                  <Link to={playUrl} className="library-card-media">
+                  <Link
+                    to={playUrl}
+                    state={{ startFullscreen: true }}
+                    onClick={requestAppFullscreen}
+                    className="library-card-media"
+                  >
                     {imagePath ? (
                       <img
                         src={`https://image.tmdb.org/t/p/w500${imagePath}`}

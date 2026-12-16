@@ -161,6 +161,31 @@ const computeWatchlistWeight = (item) => {
   return 1.65 * qualityBoost;
 };
 
+export const MIN_WATCH_PROGRESS_FOR_REC = 0.3;
+
+export const isHistoryItemQualified = (item) => {
+  if (!item || !item.id) return false;
+  if (typeof item.watchProgress === 'number') {
+    return item.watchProgress >= MIN_WATCH_PROGRESS_FOR_REC;
+  }
+  if (
+    typeof item.watchedSeconds === 'number' &&
+    typeof item.durationSeconds === 'number' &&
+    item.durationSeconds > 0
+  ) {
+    return item.watchedSeconds / item.durationSeconds >= MIN_WATCH_PROGRESS_FOR_REC;
+  }
+  if (
+    getItemType(item) === 'tv' &&
+    Array.isArray(item.watchedEpisodes) &&
+    item.watchedEpisodes.length >= 2 &&
+    Number(item.totalEpisodes) > 0
+  ) {
+    return item.watchedEpisodes.length / Number(item.totalEpisodes) >= MIN_WATCH_PROGRESS_FOR_REC;
+  }
+  return false;
+};
+
 const computeFavoriteWeight = (item) => {
   const qualityBoost = item.vote_average >= 7.5 ? 1.15 : 1.0;
   return 4.0 * qualityBoost;
@@ -234,7 +259,9 @@ const extractProfileSignals = (profile, now = Date.now()) => {
   };
 
   for (const item of historyItems) {
-    upsert(item, computeHistoryWeight(item, now));
+    if (isHistoryItemQualified(item)) {
+      upsert(item, computeHistoryWeight(item, now));
+    }
   }
 
   for (const item of watchlistItems) {
@@ -271,7 +298,9 @@ const extractProfileSignals = (profile, now = Date.now()) => {
   }
 
   const entries = [...combinedById.values()];
-  const existingIds = new Set(entries.map((e) => e.item.id).filter(Boolean));
+  const existingIds = new Set(
+    [...entries.map((e) => e.item.id), ...historyItems.map((h) => h.id)].filter(Boolean)
+  );
 
   return {
     historyItems,
@@ -848,7 +877,7 @@ const generateForMediaType = async (
 
 const getCacheKey = (profile, signals, { ottOnly, region }) => {
   const histKey = signals.historyItems
-    .map((h) => `${h.id}:${h.timestamp || 0}:${h.watchedEpisodes?.length || 0}`)
+    .map((h) => `${h.id}:${isHistoryItemQualified(h) ? '1' : '0'}`)
     .sort()
     .join(',');
   const watchKey = signals.watchlistItems
