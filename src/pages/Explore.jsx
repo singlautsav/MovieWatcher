@@ -7,13 +7,23 @@ import {
   fetchFromTMDB,
   getTopRated8Plus,
   getNewReleases,
+  getFreshOTTReleases,
   getFamilyNight,
   getHiddenGems,
+  buildOttDiscoverParams,
 } from '../services/tmdb';
+import { enrichAndFilterWatchable } from '../services/availability';
+import { useUser } from '../context/userContext';
 import MovieCard from '../components/MovieCard';
 import { Search, Filter, Star, X, RotateCcw } from 'lucide-react';
 
 const EXPLORE_DISCOVERY_CHIPS = [
+  {
+    id: 'fresh_ott',
+    label: '📺 Fresh on OTT',
+    fetcher: (mediaType, page = 1, region = 'ALL') =>
+      getFreshOTTReleases(mediaType || 'movie', page, region),
+  },
   {
     id: 'trending',
     label: '🔥 Trending Today',
@@ -84,6 +94,7 @@ const useIsMobile = () => {
 
 const Explore = () => {
   const { type } = useParams();
+  const { watchRegion } = useUser();
   const mediaType = type === 'tv' ? 'tv' : 'movie';
   const isMobile = useIsMobile();
 
@@ -144,19 +155,26 @@ const Explore = () => {
         } else if (activeChip) {
           const chip = EXPLORE_DISCOVERY_CHIPS.find((c) => c.id === activeChip);
           if (chip) {
-            data = await chip.fetcher(mediaType, pageNum);
+            data = await chip.fetcher(mediaType, pageNum, watchRegion);
           }
         } else {
           const effectiveSortBy =
             mediaType === 'tv' && sortBy.startsWith('primary_release_date')
               ? sortBy.replace('primary_release_date', 'first_air_date')
               : sortBy;
-          const params = {
-            page: pageNum,
-            sort_by: effectiveSortBy,
-            'vote_average.gte': Number(minRating),
-            ...(selectedGenre ? { with_genres: selectedGenre } : {}),
-          };
+          const params = buildOttDiscoverParams(
+            mediaType,
+            {
+              page: pageNum,
+              sort_by: effectiveSortBy,
+              'vote_average.gte': Number(minRating),
+              ...(selectedGenre ? { with_genres: selectedGenre } : {}),
+            },
+            {
+              ottOnly: true,
+              region: watchRegion,
+            }
+          );
           data = await discoverContent(mediaType, params);
         }
 
@@ -169,7 +187,7 @@ const Explore = () => {
         }
 
         const results = Array.isArray(data.results) ? data.results : [];
-        const formatted = results
+        const baseFormatted = results
           .filter((item) =>
             isSearchMode ? item.media_type === 'movie' || item.media_type === 'tv' : true
           )
@@ -177,6 +195,13 @@ const Explore = () => {
             ...item,
             media_type: item.media_type || mediaType,
           }));
+
+        const formatted = await enrichAndFilterWatchable(baseFormatted, {
+          fallbackType: mediaType,
+          region: watchRegion,
+          ottOnly: !isSearchMode,
+        });
+        if (requestId !== requestIdRef.current) return;
 
         setItems((prev) => {
           if (!append) return formatted;
@@ -198,7 +223,16 @@ const Explore = () => {
         }
       }
     },
-    [mediaType, isSearchMode, searchQuery, sortBy, minRating, selectedGenre, activeChip]
+    [
+      mediaType,
+      isSearchMode,
+      searchQuery,
+      sortBy,
+      minRating,
+      selectedGenre,
+      activeChip,
+      watchRegion,
+    ]
   );
 
   useEffect(() => {

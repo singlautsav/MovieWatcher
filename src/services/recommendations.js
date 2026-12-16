@@ -1,4 +1,13 @@
-import { fetchFromTMDB, getTitleRecommendations } from './tmdb';
+import {
+  buildOttDiscoverParams,
+  fetchFromTMDB,
+  getTitleRecommendations,
+} from './tmdb';
+import {
+  analyzeAvailability,
+  daysSinceDate,
+  enrichAndFilterWatchable,
+} from './availability';
 
 const CACHE_TTL_MS = 10 * 60 * 1000;
 const recommendationCache = new Map();
@@ -23,15 +32,117 @@ const TV_TO_MOVIE_GENRE = {
   10764: [99], // Reality -> Documentary
 };
 
+const GENRE_NAMES = {
+  28: 'Action',
+  12: 'Adventure',
+  16: 'Animation',
+  35: 'Comedy',
+  80: 'Crime',
+  99: 'Documentary',
+  18: 'Drama',
+  10751: 'Family',
+  14: 'Fantasy',
+  36: 'History',
+  27: 'Horror',
+  10402: 'Music',
+  9648: 'Mystery',
+  10749: 'Romance',
+  878: 'Sci-Fi',
+  53: 'Thriller',
+  10752: 'War',
+  37: 'Western',
+  10759: 'Action & Adventure',
+  10765: 'Sci-Fi & Fantasy',
+  10768: 'War & Politics',
+  10762: 'Kids',
+  10764: 'Reality',
+};
+
+const LANGUAGE_LABELS = {
+  hi: 'Hindi',
+  ko: 'Korean',
+  ja: 'Japanese',
+  es: 'Spanish',
+  fr: 'French',
+  ta: 'Tamil',
+  te: 'Telugu',
+  ml: 'Malayalam',
+  de: 'German',
+  it: 'Italian',
+  zh: 'Chinese',
+};
+
+export const MOOD_PROFILES = [
+  {
+    id: 'tonight',
+    label: "🎬 Tonight's Top OTT",
+    movieGenres: [],
+    tvGenres: [],
+    minRating: 7.2,
+    sortBy: 'popularity.desc',
+  },
+  {
+    id: 'mind_bending',
+    label: '🧠 Mind-Bending',
+    movieGenres: [878, 9648, 53],
+    tvGenres: [10765, 9648],
+    minRating: 7.1,
+    sortBy: 'vote_average.desc',
+  },
+  {
+    id: 'adrenaline',
+    label: '⚡ High-Octane Action',
+    movieGenres: [28, 12, 53],
+    tvGenres: [10759, 80],
+    minRating: 6.7,
+    sortBy: 'popularity.desc',
+  },
+  {
+    id: 'feel_good',
+    label: '☀️ Feel-Good & Comedy',
+    movieGenres: [35, 10751, 10749],
+    tvGenres: [35, 10751],
+    minRating: 6.8,
+    sortBy: 'popularity.desc',
+  },
+  {
+    id: 'dark_gritty',
+    label: '🕵️ Dark Crime & Thriller',
+    movieGenres: [80, 53, 18],
+    tvGenres: [80, 18, 9648],
+    minRating: 7.3,
+    sortBy: 'vote_average.desc',
+  },
+  {
+    id: 'hidden_gems',
+    label: '💎 Underrated Gems',
+    movieGenres: [],
+    tvGenres: [],
+    minRating: 7.5,
+    maxVotes: 3500,
+    sortBy: 'vote_average.desc',
+  },
+];
+
 const getItemType = (item) => {
-  if (item.media_type === 'tv' || item.media_type === 'movie') return item.media_type;
-  return item.first_air_date && !item.release_date ? 'tv' : 'movie';
+  if (item?.media_type === 'tv' || item?.media_type === 'movie') return item.media_type;
+  return item?.first_air_date && !item?.release_date ? 'tv' : 'movie';
 };
 
 const getGenreIds = (item) => {
-  if (Array.isArray(item.genre_ids) && item.genre_ids.length > 0) return item.genre_ids;
-  if (Array.isArray(item.genres)) return item.genres.map(g => g.id).filter(Boolean);
+  if (Array.isArray(item?.genre_ids) && item.genre_ids.length > 0) return item.genre_ids;
+  if (Array.isArray(item?.genres)) return item.genres.map((g) => g.id).filter(Boolean);
   return [];
+};
+
+const getItemTitle = (item) => item?.title || item?.name || item?.original_name || null;
+
+const getRatingValue = (ratingEntry) => {
+  if (typeof ratingEntry === 'number') return ratingEntry;
+  if (ratingEntry && typeof ratingEntry === 'object' && typeof ratingEntry.rating === 'number') {
+    return ratingEntry.rating;
+  }
+  return 0;
 };
 
 const computeHistoryWeight = (item, now) => {
@@ -39,12 +150,20 @@ const computeHistoryWeight = (item, now) => {
   const ageDays = ageMs / 86400000;
   const recency = Math.max(0.5, 2.0 * Math.exp(-ageDays / 21));
   const qualityBoost = item.vote_average >= 7.5 ? 1.25 : 1.0;
-  return recency * qualityBoost;
+  const watchedEpCount = Array.isArray(item.watchedEpisodes) ? item.watchedEpisodes.length : 0;
+  const engagementBoost =
+    watchedEpCount > 1 ? Math.min(1.5, 1 + (watchedEpCount - 1) * 0.1) : 1.0;
+  return recency * qualityBoost * engagementBoost;
 };
 
 const computeWatchlistWeight = (item) => {
   const qualityBoost = item.vote_average >= 7.5 ? 1.2 : 1.0;
   return 1.65 * qualityBoost;
+};
+
+const computeFavoriteWeight = (item) => {
+  const qualityBoost = item.vote_average >= 7.5 ? 1.15 : 1.0;
+  return 4.0 * qualityBoost;
 };
 
 const mapGenreToTarget = (genreId, fromType, toType) => {
@@ -55,32 +174,171 @@ const mapGenreToTarget = (genreId, fromType, toType) => {
   return TV_TO_MOVIE_GENRE[genreId] || [genreId];
 };
 
+const extractProfileSignals = (profile, now = Date.now()) => {
+  const historyMap =
+    profile?.history && typeof profile.history === 'object' && !Array.isArray(profile.history)
+      ? profile.history
+      : {};
+  const historyItems = Object.values(historyMap).filter((item) => item && item.id);
+  const watchlistItems = Array.isArray(profile?.watchlist)
+    ? profile.watchlist.filter((item) => item && item.id)
+    : [];
+  const favoriteItems = Array.isArray(profile?.favorites)
+    ? profile.favorites.filter((item) => item && item.id)
+    : [];
+  const ratingsMap =
+    profile?.ratings && typeof profile.ratings === 'object' && !Array.isArray(profile.ratings)
+      ? profile.ratings
+      : {};
+
+  const watchlistById = new Map(watchlistItems.map((w) => [String(w.id), w]));
+  const favoriteById = new Map(favoriteItems.map((f) => [String(f.id), f]));
+  const combinedById = new Map();
+
+  const upsert = (
+    item,
+    deltaWeight,
+    { fromRating = 0, isWatchlist = false, isFavorite = false } = {}
+  ) => {
+    const key = String(item.id);
+    const existing = combinedById.get(key);
+    if (!existing) {
+      combinedById.set(key, {
+        item: { ...item },
+        positiveWeight: Math.max(0, deltaWeight),
+        negativeWeight: deltaWeight < 0 ? Math.abs(deltaWeight) : 0,
+        userRating: fromRating,
+        isWatchlist,
+        isFavorite,
+      });
+      return;
+    }
+
+    const mergedGenres =
+      getGenreIds(existing.item).length > 0 ? getGenreIds(existing.item) : getGenreIds(item);
+    existing.item = {
+      ...item,
+      ...existing.item,
+      genre_ids: mergedGenres,
+      original_language: existing.item.original_language || item.original_language,
+      title: getItemTitle(existing.item) || getItemTitle(item),
+    };
+    if (deltaWeight >= 0) {
+      existing.positiveWeight += deltaWeight;
+    } else {
+      existing.negativeWeight += Math.abs(deltaWeight);
+    }
+    if (fromRating > 0) existing.userRating = fromRating;
+    if (isWatchlist) existing.isWatchlist = true;
+    if (isFavorite) existing.isFavorite = true;
+  };
+
+  for (const item of historyItems) {
+    upsert(item, computeHistoryWeight(item, now));
+  }
+
+  for (const item of watchlistItems) {
+    upsert(item, computeWatchlistWeight(item), { isWatchlist: true });
+  }
+
+  for (const item of favoriteItems) {
+    upsert(item, computeFavoriteWeight(item), { isFavorite: true });
+  }
+
+  for (const [key, rawRating] of Object.entries(ratingsMap)) {
+    const stars = getRatingValue(rawRating);
+    if (!stars) continue;
+
+    const fallbackItem = historyMap[key] || favoriteById.get(key) || watchlistById.get(key);
+    const ratingItem =
+      typeof rawRating === 'object' && rawRating !== null
+        ? { ...fallbackItem, ...rawRating, id: rawRating.id ?? fallbackItem?.id ?? Number(key) }
+        : fallbackItem;
+
+    if (!ratingItem || !ratingItem.id) continue;
+
+    if (stars >= 5) {
+      upsert(ratingItem, 3.2, { fromRating: 5 });
+    } else if (stars === 4) {
+      upsert(ratingItem, 2.0, { fromRating: 4 });
+    } else if (stars === 3) {
+      upsert(ratingItem, 0.7, { fromRating: 3 });
+    } else if (stars === 2) {
+      upsert(ratingItem, -1.4, { fromRating: 2 });
+    } else if (stars <= 1) {
+      upsert(ratingItem, -2.8, { fromRating: 1 });
+    }
+  }
+
+  const entries = [...combinedById.values()];
+  const existingIds = new Set(entries.map((e) => e.item.id).filter(Boolean));
+
+  return {
+    historyItems,
+    watchlistItems,
+    favoriteItems,
+    ratingsMap,
+    entries,
+    existingIds,
+  };
+};
+
 const buildTypeProfile = (entries, targetType) => {
   const genreWeights = {};
+  const dislikedGenreWeights = {};
   const langWeights = {};
   const seeds = [];
+  const negativeSeeds = [];
   let totalLangWeight = 0;
+  let lovedCount = 0;
 
-  for (const { item, weight } of entries) {
+  for (const entry of entries) {
+    const { item, positiveWeight, negativeWeight, userRating, isFavorite } = entry;
     const srcType = getItemType(item);
     const isSameType = srcType === targetType;
     const typeMultiplier = isSameType ? 1.0 : 0.45;
     const genres = getGenreIds(item);
+    const isDisliked = userRating > 0 && userRating <= 2;
+
+    if (userRating >= 4 || isFavorite) lovedCount += 1;
+
+    if (isDisliked) {
+      const penaltyWeight = Math.max(1.0, negativeWeight) * typeMultiplier;
+      for (const gId of genres) {
+        const mappedIds = mapGenreToTarget(gId, srcType, targetType);
+        for (const mapped of mappedIds) {
+          dislikedGenreWeights[mapped] = (dislikedGenreWeights[mapped] || 0) + penaltyWeight;
+        }
+      }
+      if (isSameType && item.id) {
+        negativeSeeds.push({ id: item.id, weight: penaltyWeight });
+      }
+      continue;
+    }
+
+    if (positiveWeight <= 0) continue;
 
     for (const gId of genres) {
       const mappedIds = mapGenreToTarget(gId, srcType, targetType);
       for (const mapped of mappedIds) {
-        genreWeights[mapped] = (genreWeights[mapped] || 0) + weight * typeMultiplier;
+        genreWeights[mapped] = (genreWeights[mapped] || 0) + positiveWeight * typeMultiplier;
       }
     }
 
     if (item.original_language) {
-      langWeights[item.original_language] = (langWeights[item.original_language] || 0) + weight * typeMultiplier;
-      totalLangWeight += weight * typeMultiplier;
+      langWeights[item.original_language] =
+        (langWeights[item.original_language] || 0) + positiveWeight * typeMultiplier;
+      totalLangWeight += positiveWeight * typeMultiplier;
     }
 
     if (isSameType && item.id) {
-      seeds.push({ id: item.id, weight });
+      seeds.push({
+        id: item.id,
+        title: getItemTitle(item),
+        weight: positiveWeight,
+        userRating,
+        isFavorite: Boolean(isFavorite),
+      });
     }
   }
 
@@ -94,6 +352,16 @@ const buildTypeProfile = (entries, targetType) => {
     normalizedGenres[id] = weight / maxGenreWeight;
   }
 
+  const maxDislikedWeight = Math.max(1, ...Object.values(dislikedGenreWeights));
+  const normalizedDislikedGenres = {};
+  for (const [id, w] of Object.entries(dislikedGenreWeights)) {
+    // Only treat as a negative genre if user doesn't strongly like it overall
+    const positiveShare = normalizedGenres[id] || 0;
+    if (positiveShare < 0.45) {
+      normalizedDislikedGenres[id] = Math.min(1, w / maxDislikedWeight);
+    }
+  }
+
   const topNonEnglishLang = Object.entries(langWeights)
     .filter(([lang]) => lang !== 'en')
     .sort(([, a], [, b]) => b - a)[0];
@@ -103,28 +371,150 @@ const buildTypeProfile = (entries, targetType) => {
       ? topNonEnglishLang[0]
       : null;
 
-  // Deduplicate seeds, keeping highest weight per ID
   const seedMap = new Map();
   for (const s of seeds) {
-    const prev = seedMap.get(s.id) || 0;
-    if (s.weight > prev) seedMap.set(s.id, s.weight);
+    const prev = seedMap.get(s.id);
+    if (!prev || s.weight > prev.weight || (s.isFavorite && !prev.isFavorite)) {
+      seedMap.set(s.id, {
+        ...s,
+        isFavorite: Boolean(s.isFavorite || prev?.isFavorite),
+      });
+    }
   }
-  const topSeeds = [...seedMap.entries()]
-    .map(([id, weight]) => ({ id, weight }))
+  const topSeeds = [...seedMap.values()]
+    .sort((a, b) => {
+      if (a.isFavorite !== b.isFavorite) return a.isFavorite ? -1 : 1;
+      return b.weight - a.weight;
+    })
+    .slice(0, 5);
+
+  const topNegativeSeeds = negativeSeeds
     .sort((a, b) => b.weight - a.weight)
-    .slice(0, 3);
+    .slice(0, 2);
 
   return {
-    topGenreIds: sortedGenres.slice(0, 3).map(g => g.id),
+    topGenreIds: sortedGenres.slice(0, 3).map((g) => g.id),
     normalizedGenres,
+    normalizedDislikedGenres,
     langWeights,
     totalLangWeight,
     preferredNonEnLang,
     topSeeds,
+    topNegativeSeeds,
+    lovedCount,
   };
 };
 
-const generateForMediaType = async (type, entries, existingIds) => {
+const getSimilarTitles = (type, id, page = 1) =>
+  fetchFromTMDB(`/${type}/${id}/similar`, { page });
+
+const fetchLovedSeedTasteDiscoveries = async (type, lovedSeeds, { ottOnly, region }) => {
+  if (!Array.isArray(lovedSeeds) || lovedSeeds.length === 0) return [];
+
+  const detailList = await Promise.all(
+    lovedSeeds.slice(0, 2).map((seed) =>
+      fetchFromTMDB(`/${type}/${seed.id}`, { append_to_response: 'credits,keywords' }).catch(
+        () => null
+      )
+    )
+  );
+
+  const personIds = [];
+  const keywordIds = [];
+
+  for (const det of detailList) {
+    if (!det || typeof det !== 'object') continue;
+    if (type === 'movie') {
+      const director = det.credits?.crew?.find((c) => c.job === 'Director' && c.id);
+      if (director) personIds.push(director.id);
+      const lead = det.credits?.cast?.[0];
+      if (lead?.id) personIds.push(lead.id);
+    }
+    const rawKeywords = det.keywords?.keywords || det.keywords?.results || [];
+    for (const kw of rawKeywords.slice(0, 3)) {
+      if (kw?.id) keywordIds.push(kw.id);
+    }
+  }
+
+  const uniquePeople = [...new Set(personIds)].slice(0, 3);
+  const uniqueKeywords = [...new Set(keywordIds)].slice(0, 5);
+  const discoveryRequests = [];
+
+  if (type === 'movie' && uniquePeople.length > 0) {
+    discoveryRequests.push(
+      fetchFromTMDB(
+        '/discover/movie',
+        buildOttDiscoverParams(
+          'movie',
+          {
+            with_people: uniquePeople.join('|'),
+            sort_by: 'vote_average.desc',
+            'vote_count.gte': 150,
+            'vote_average.gte': 6.8,
+            page: 1,
+          },
+          { ottOnly, region }
+        )
+      ).then((data) => ({
+        source: 'people_match',
+        results: data?.results || [],
+      }))
+    );
+  }
+
+  if (uniqueKeywords.length > 0) {
+    discoveryRequests.push(
+      fetchFromTMDB(
+        `/discover/${type}`,
+        buildOttDiscoverParams(
+          type,
+          {
+            with_keywords: uniqueKeywords.join('|'),
+            sort_by: 'popularity.desc',
+            'vote_count.gte': type === 'tv' ? 60 : 120,
+            'vote_average.gte': 6.6,
+            page: 1,
+          },
+          { ottOnly, region }
+        )
+      ).then((data) => ({
+        source: 'keyword_match',
+        results: data?.results || [],
+      }))
+    );
+  }
+
+  if (discoveryRequests.length === 0) return [];
+  return Promise.all(discoveryRequests);
+};
+
+const formatRecReason = ({ entry, matchedGenres, profile }) => {
+  if (entry.bestSeedTitle) {
+    return entry.bestSeedRating >= 4
+      ? `Because you loved ${entry.bestSeedTitle}`
+      : `Because you watched ${entry.bestSeedTitle}`;
+  }
+  const topGenreId = matchedGenres[0];
+  const topGenreName = topGenreId ? GENRE_NAMES[topGenreId] : null;
+  if (entry.isHiddenGem && topGenreName) {
+    return `Hidden Gem • ${topGenreName}`;
+  }
+  if (entry.fromLanguageMatch && profile.preferredNonEnLang) {
+    const langName = LANGUAGE_LABELS[profile.preferredNonEnLang];
+    if (langName) return `${langName} Pick For You`;
+  }
+  if (topGenreName) {
+    return `Top ${topGenreName} Pick`;
+  }
+  return 'Picked For You';
+};
+
+const generateForMediaType = async (
+  type,
+  entries,
+  existingIds,
+  { ottOnly = true, region = 'ALL', jitterFactor = 0.15 } = {}
+) => {
   const profile = buildTypeProfile(entries, type);
   if (profile.topGenreIds.length === 0 && profile.topSeeds.length === 0) {
     return [];
@@ -132,137 +522,288 @@ const generateForMediaType = async (type, entries, existingIds) => {
 
   const requests = [];
 
-  // 1. Seeded title-level TMDB recommendations (highest relevance)
+  // 1. Seeded title-level TMDB recommendations (top 4 positive seeds)
   for (const seed of profile.topSeeds) {
     requests.push(
-      getTitleRecommendations(type, seed.id, 1).then(data => ({
-        source: 'seed',
+      getTitleRecommendations(type, seed.id, 1).then((data) => ({
+        source: 'seed_rec',
         seedWeight: seed.weight,
+        seedTitle: seed.title,
+        seedRating: seed.userRating || 0,
         results: data?.results || [],
       }))
     );
   }
 
-  // 2. OR-combined top genres popularity discovery
+  // 2. Seeded TMDB /similar for top 2 seeds (captures tonal/thematic matches)
+  for (const seed of profile.topSeeds.slice(0, 2)) {
+    requests.push(
+      getSimilarTitles(type, seed.id, 1).then((data) => ({
+        source: 'seed_similar',
+        seedWeight: seed.weight * 0.72,
+        seedTitle: seed.title,
+        seedRating: seed.userRating || 0,
+        results: data?.results || [],
+      }))
+    );
+  }
+
+  // 3. Negative seeds (used purely to penalize close matches of 1-2 star titles)
+  for (const negSeed of profile.topNegativeSeeds) {
+    requests.push(
+      getTitleRecommendations(type, negSeed.id, 1).then((data) => ({
+        source: 'negative_seed',
+        seedWeight: negSeed.weight,
+        results: data?.results || [],
+      }))
+    );
+  }
+
+  // 4. OTT-verified genre popularity discovery
   if (profile.topGenreIds.length > 0) {
     requests.push(
-      fetchFromTMDB(`/discover/${type}`, {
-        with_genres: profile.topGenreIds.join('|'),
-        sort_by: 'popularity.desc',
-        'vote_count.gte': type === 'tv' ? 80 : 150,
-        'vote_average.gte': 6.2,
-        page: 1,
-      }).then(data => ({
+      fetchFromTMDB(
+        `/discover/${type}`,
+        buildOttDiscoverParams(
+          type,
+          {
+            with_genres: profile.topGenreIds.join('|'),
+            sort_by: 'popularity.desc',
+            'vote_count.gte': type === 'tv' ? 80 : 150,
+            'vote_average.gte': 6.2,
+            page: 1,
+          },
+          { ottOnly, region }
+        )
+      ).then((data) => ({
         source: 'discover_pop',
         results: data?.results || [],
       }))
     );
 
-    // 3. Top-2 genres high-rated quality discovery
+    // 5. OTT-verified high-rated quality discovery
     requests.push(
-      fetchFromTMDB(`/discover/${type}`, {
-        with_genres: profile.topGenreIds.slice(0, 2).join('|'),
-        sort_by: 'vote_average.desc',
-        'vote_count.gte': type === 'tv' ? 200 : 400,
-        'vote_average.gte': 7.2,
-        page: 1,
-      }).then(data => ({
+      fetchFromTMDB(
+        `/discover/${type}`,
+        buildOttDiscoverParams(
+          type,
+          {
+            with_genres: profile.topGenreIds.slice(0, 2).join('|'),
+            sort_by: 'vote_average.desc',
+            'vote_count.gte': type === 'tv' ? 200 : 400,
+            'vote_average.gte': 7.2,
+            page: 1,
+          },
+          { ottOnly, region }
+        )
+      ).then((data) => ({
         source: 'discover_top',
+        results: data?.results || [],
+      }))
+    );
+
+    // 6. OTT-verified hidden gems matching user's favorite genres
+    requests.push(
+      fetchFromTMDB(
+        `/discover/${type}`,
+        buildOttDiscoverParams(
+          type,
+          {
+            with_genres: profile.topGenreIds.slice(0, 3).join('|'),
+            sort_by: 'vote_average.desc',
+            'vote_count.gte': type === 'tv' ? 60 : 120,
+            'vote_count.lte': 3500,
+            'vote_average.gte': 7.4,
+            page: 1,
+          },
+          { ottOnly, region }
+        )
+      ).then((data) => ({
+        source: 'hidden_gem',
         results: data?.results || [],
       }))
     );
   }
 
-  // 4. Regional / language affinity discovery if user watches non-English content
+  // 7. Regional / language affinity discovery if user watches non-English content
   if (profile.preferredNonEnLang) {
     requests.push(
-      fetchFromTMDB(`/discover/${type}`, {
-        with_original_language: profile.preferredNonEnLang,
-        ...(profile.topGenreIds.length > 0 ? { with_genres: profile.topGenreIds.slice(0, 2).join('|') } : {}),
-        sort_by: 'popularity.desc',
-        'vote_count.gte': 30,
-        page: 1,
-      }).then(data => ({
+      fetchFromTMDB(
+        `/discover/${type}`,
+        buildOttDiscoverParams(
+          type,
+          {
+            with_original_language: profile.preferredNonEnLang,
+            ...(profile.topGenreIds.length > 0
+              ? { with_genres: profile.topGenreIds.slice(0, 2).join('|') }
+              : {}),
+            sort_by: 'popularity.desc',
+            'vote_count.gte': 30,
+            page: 1,
+          },
+          { ottOnly, region }
+        )
+      ).then((data) => ({
         source: 'language',
         results: data?.results || [],
       }))
     );
   }
 
-  const responses = await Promise.all(requests);
+  const lovedSeeds = profile.topSeeds.filter((s) => s.isFavorite || s.userRating >= 4);
+  const [responses, lovedDiscoveryResponses] = await Promise.all([
+    Promise.all(requests),
+    fetchLovedSeedTasteDiscoveries(type, lovedSeeds, { ottOnly, region }),
+  ]);
+  const allResponses = [...responses, ...lovedDiscoveryResponses];
   const candidateMap = new Map();
+  const negativeMatches = new Map();
 
-  for (const resp of responses) {
-    resp.results.forEach((item, idx) => {
+  for (const resp of allResponses) {
+    const list = Array.isArray(resp?.results) ? resp.results : [];
+    list.forEach((item, idx) => {
       if (!item || !item.id || existingIds.has(item.id)) return;
       if (item.adult || (!item.poster_path && !item.backdrop_path)) return;
-      if (resp.source !== 'seed' && (item.vote_count || 0) < 25) return;
+
+      if (resp.source === 'negative_seed') {
+        const decay = Math.max(0.25, 1 - idx * 0.04);
+        negativeMatches.set(
+          item.id,
+          (negativeMatches.get(item.id) || 0) + resp.seedWeight * decay
+        );
+        return;
+      }
+
+      const isSeedSource = resp.source === 'seed_rec' || resp.source === 'seed_similar';
+      if (!isSeedSource && (item.vote_count || 0) < 25) return;
+
+      // Immediately filter out unreleased / future items when ottOnly is true
+      if (ottOnly) {
+        const quickAvail = analyzeAvailability(item, type, region);
+        if (quickAvail.status === 'upcoming') return;
+      }
 
       let entry = candidateMap.get(item.id);
       if (!entry) {
         entry = {
           item: { ...item, media_type: type },
           seedScore: 0,
+          seedIds: new Set(),
+          bestSeedWeight: 0,
+          bestSeedTitle: null,
+          bestSeedRating: 0,
           fromLanguageMatch: false,
+          isHiddenGem: false,
+          fromPeopleMatch: false,
+          fromKeywordMatch: false,
         };
         candidateMap.set(item.id, entry);
       }
 
-      if (resp.source === 'seed') {
+      if (isSeedSource) {
         const rankDecay = Math.max(0.25, 1 - idx * 0.035);
-        entry.seedScore += Math.min(2.0, resp.seedWeight) * rankDecay * 1.4;
+        const contribution = Math.min(3.0, resp.seedWeight) * rankDecay * 1.35;
+        entry.seedScore += contribution;
+        if (resp.seedTitle) {
+          entry.seedIds.add(resp.seedTitle);
+          if (contribution > entry.bestSeedWeight) {
+            entry.bestSeedWeight = contribution;
+            entry.bestSeedTitle = resp.seedTitle;
+            entry.bestSeedRating = resp.seedRating || 0;
+          }
+        }
       } else if (resp.source === 'language') {
         entry.fromLanguageMatch = true;
+      } else if (resp.source === 'hidden_gem') {
+        entry.isHiddenGem = true;
+      } else if (resp.source === 'people_match') {
+        entry.fromPeopleMatch = true;
+      } else if (resp.source === 'keyword_match') {
+        entry.fromKeywordMatch = true;
       }
     });
   }
 
-  // Score every candidate across multiple signals
   const scored = [];
-  const PRIOR_MEAN = 6.8;
+  const PRIOR_MEAN = 6.9;
   const PRIOR_COUNT = 250;
 
   for (const entry of candidateMap.values()) {
-    const { item, seedScore, fromLanguageMatch } = entry;
+    const { item, seedScore, seedIds, fromLanguageMatch } = entry;
     const itemGenres = getGenreIds(item);
 
-    // Genre affinity dot product
+    // Genre affinity dot product + dislike penalty
     let genreMatch = 0;
+    let dislikePenalty = 0;
+    const matchedGenres = [];
+
     if (itemGenres.length > 0) {
       let sum = 0;
+      let negSum = 0;
       for (const gId of itemGenres) {
-        sum += profile.normalizedGenres[gId] || 0;
+        const pos = profile.normalizedGenres[gId] || 0;
+        if (pos > 0) matchedGenres.push(gId);
+        sum += pos;
+        negSum += profile.normalizedDislikedGenres[gId] || 0;
       }
-      genreMatch = Math.min(3.0, (sum / Math.sqrt(itemGenres.length)) * 1.8);
+      genreMatch = Math.min(3.2, (sum / Math.sqrt(itemGenres.length)) * 1.9);
+      dislikePenalty = Math.min(2.0, (negSum / Math.sqrt(itemGenres.length)) * 1.5);
+      matchedGenres.sort(
+        (a, b) => (profile.normalizedGenres[b] || 0) - (profile.normalizedGenres[a] || 0)
+      );
     }
 
-    // Bayesian-smoothed rating score (0..2.0)
+    // Seed consensus bonus when multiple watched/loved titles point to the same title
+    const consensusBonus = Math.min(1.5, Math.max(0, seedIds.size - 1) * 0.65);
+
+    // Bayesian-smoothed rating score (0..2.2)
     const v = item.vote_count || 0;
     const r = item.vote_average || 0;
     const bayesianRating = (v * r + PRIOR_COUNT * PRIOR_MEAN) / (v + PRIOR_COUNT);
-    const qualityScore = Math.max(0, Math.min(2.0, (bayesianRating - 5.5) * 0.75));
+    const qualityScore = Math.max(0, Math.min(2.2, (bayesianRating - 5.5) * 0.8));
 
-    // Language affinity bonus (0..1.0)
+    // Language affinity bonus (0..1.1)
     let langScore = 0;
     if (item.original_language && profile.totalLangWeight > 0) {
       const share = (profile.langWeights[item.original_language] || 0) / profile.totalLangWeight;
       langScore = share * 1.0 + (fromLanguageMatch ? 0.25 : 0);
     }
 
-    // Popularity balance + light freshness jitter
-    const popScore = Math.min(0.6, Math.log10((item.popularity || 1) + 1) / 4);
-    const jitter = Math.random() * 0.35;
+    // Freshness balance for recent watchable OTT releases (last 3 years)
+    const relDate = type === 'tv' ? item.first_air_date : item.release_date;
+    const ageDays = daysSinceDate(relDate);
+    const freshnessScore =
+      ageDays !== null && ageDays >= 0 && ageDays <= 1095 ? 0.25 : 0;
+
+    // Popularity balance + light tie-breaker jitter
+    const popScore = Math.min(0.55, Math.log10((item.popularity || 1) + 1) / 4);
+    const tasteAffinityBonus =
+      (entry.fromPeopleMatch ? 0.9 : 0) + (entry.fromKeywordMatch ? 0.75 : 0);
+    const negSeedPenalty = Math.min(2.5, (negativeMatches.get(item.id) || 0) * 0.9);
+    const jitter = Math.random() * jitterFactor;
 
     const totalScore =
-      Math.min(4.5, seedScore) +
+      Math.min(5.0, seedScore) +
+      consensusBonus +
       genreMatch +
       qualityScore +
       langScore +
+      freshnessScore +
       popScore +
-      jitter;
+      tasteAffinityBonus +
+      jitter -
+      dislikePenalty -
+      negSeedPenalty;
+
+    const matchPct = Math.max(72, Math.min(99, Math.round(68 + totalScore * 3.1)));
+    const reason = formatRecReason({ entry, matchedGenres, profile });
 
     scored.push({
-      item,
+      item: {
+        ...item,
+        _recReason: reason,
+        _recMatch: matchPct,
+      },
       score: totalScore,
       primaryGenre: itemGenres[0] || 0,
     });
@@ -270,10 +811,11 @@ const generateForMediaType = async (type, entries, existingIds) => {
 
   scored.sort((a, b) => b.score - a.score);
 
-  // Greedy diversity selection: avoid flooding the row with >4 of the exact same primary genre
+  // Greedy diversity selection: keep top 36 candidates (headroom for OTT filtering)
   const selected = [];
   const overflow = [];
   const primaryGenreCounts = {};
+  const targetPoolSize = ottOnly ? 36 : 20;
 
   for (const candidate of scored) {
     const pg = candidate.primaryGenre;
@@ -284,63 +826,156 @@ const generateForMediaType = async (type, entries, existingIds) => {
       if (pg) primaryGenreCounts[pg] = count + 1;
       selected.push(candidate.item);
     }
-    if (selected.length >= 20) break;
+    if (selected.length >= targetPoolSize) break;
   }
 
-  while (selected.length < 20 && overflow.length > 0) {
+  while (selected.length < targetPoolSize && overflow.length > 0) {
     selected.push(overflow.shift());
   }
 
-  return selected;
+  if (!ottOnly) {
+    return selected.slice(0, 20);
+  }
+
+  // Verify recent movies (<= 180 days old) actually have OTT / Digital / Physical prints
+  return enrichAndFilterWatchable(selected, {
+    fallbackType: type,
+    region,
+    ottOnly: true,
+    limit: 20,
+  });
 };
 
-const getCacheKey = (profile, historyItems, watchlistItems) => {
-  const histKey = historyItems
-    .map(h => `${h.id}:${h.timestamp || 0}`)
+const getCacheKey = (profile, signals, { ottOnly, region }) => {
+  const histKey = signals.historyItems
+    .map((h) => `${h.id}:${h.timestamp || 0}:${h.watchedEpisodes?.length || 0}`)
     .sort()
     .join(',');
-  const watchKey = watchlistItems
-    .map(w => w.id)
+  const watchKey = signals.watchlistItems
+    .map((w) => w.id)
     .sort()
     .join(',');
-  return `${profile.id || 'default'}|${histKey}|${watchKey}`;
+  const favKey = signals.favoriteItems
+    .map((f) => f.id)
+    .sort()
+    .join(',');
+  const ratingKey = Object.entries(signals.ratingsMap)
+    .map(([id, val]) => `${id}:${getRatingValue(val)}`)
+    .sort()
+    .join(',');
+  return `${profile.id || 'default'}|${region}|${ottOnly ? 'ott' : 'all'}|${histKey}|${watchKey}|${favKey}|${ratingKey}`;
 };
 
 export const clearRecommendationCache = () => {
   recommendationCache.clear();
 };
 
-export const generateRecommendations = async (profile) => {
+export const getUserTasteSummary = (profile) => {
+  if (!profile) return { topGenres: [], topLanguage: null, signalCount: 0, favoritesCount: 0 };
+  const signals = extractProfileSignals(profile);
+  if (signals.entries.length === 0) {
+    return { topGenres: [], topLanguage: null, signalCount: 0, favoritesCount: 0 };
+  }
+
+  const movieProfile = buildTypeProfile(signals.entries, 'movie');
+  const tvProfile = buildTypeProfile(signals.entries, 'tv');
+  const topGenreNames = [...new Set([...movieProfile.topGenreIds, ...tvProfile.topGenreIds])]
+    .map((id) => GENRE_NAMES[id])
+    .filter(Boolean)
+    .slice(0, 3);
+
+  const prefLang = movieProfile.preferredNonEnLang || tvProfile.preferredNonEnLang;
+  return {
+    topGenres: topGenreNames,
+    topLanguage: prefLang ? LANGUAGE_LABELS[prefLang] || prefLang.toUpperCase() : null,
+    signalCount: signals.entries.length,
+    favoritesCount: signals.favoriteItems.length,
+    lovedCount: Math.max(movieProfile.lovedCount, tvProfile.lovedCount),
+  };
+};
+
+export const generateRecommendations = async (
+  profile,
+  { ottOnly = true, region = 'ALL', forceRefresh = false } = {}
+) => {
   if (!profile) return { movies: [], tv: [] };
 
-  const historyItems =
-    profile.history && typeof profile.history === 'object' ? Object.values(profile.history) : [];
-  const watchlistItems = Array.isArray(profile.watchlist) ? profile.watchlist : [];
-
-  if (historyItems.length === 0 && watchlistItems.length === 0) {
+  const signals = extractProfileSignals(profile);
+  if (signals.entries.length === 0) {
     return { movies: [], tv: [] };
   }
 
-  const cacheKey = getCacheKey(profile, historyItems, watchlistItems);
-  const cached = recommendationCache.get(cacheKey);
-  if (cached && Date.now() - cached.createdAt < CACHE_TTL_MS) {
-    return cached.data;
+  const cacheKey = getCacheKey(profile, signals, { ottOnly, region });
+  if (!forceRefresh) {
+    const cached = recommendationCache.get(cacheKey);
+    if (cached && Date.now() - cached.createdAt < CACHE_TTL_MS) {
+      return cached.data;
+    }
   }
 
-  const now = Date.now();
-  const entries = [
-    ...historyItems.map(item => ({ item, weight: computeHistoryWeight(item, now) })),
-    ...watchlistItems.map(item => ({ item, weight: computeWatchlistWeight(item) })),
-  ];
-
-  const existingIds = new Set(entries.map(e => e.item.id).filter(Boolean));
-
+  const jitterFactor = forceRefresh ? 0.55 : 0.15;
   const [movies, tv] = await Promise.all([
-    generateForMediaType('movie', entries, existingIds),
-    generateForMediaType('tv', entries, existingIds),
+    generateForMediaType('movie', signals.entries, signals.existingIds, {
+      ottOnly,
+      region,
+      jitterFactor,
+    }),
+    generateForMediaType('tv', signals.entries, signals.existingIds, {
+      ottOnly,
+      region,
+      jitterFactor,
+    }),
   ]);
 
   const result = { movies, tv };
   recommendationCache.set(cacheKey, { createdAt: Date.now(), data: result });
   return result;
+};
+
+/**
+ * Generates OTT-verified mood picks ("What are you in the mood for?").
+ * Works both for cold-start users and personalized users by blending profile preferences.
+ */
+export const generateMoodRecommendations = async (
+  moodId = 'tonight',
+  profile = null,
+  { mediaType = 'movie', region = 'ALL', ottOnly = true } = {}
+) => {
+  const mood = MOOD_PROFILES.find((m) => m.id === moodId) || MOOD_PROFILES[0];
+  const signals = profile ? extractProfileSignals(profile) : { entries: [], existingIds: new Set() };
+  const type = mediaType === 'tv' ? 'tv' : 'movie';
+  const genres = type === 'tv' ? mood.tvGenres : mood.movieGenres;
+
+  const params = buildOttDiscoverParams(
+    type,
+    {
+      ...(genres.length > 0 ? { with_genres: genres.join('|') } : {}),
+      'vote_average.gte': mood.minRating,
+      'vote_count.gte': type === 'tv' ? 80 : 120,
+      ...(mood.maxVotes ? { 'vote_count.lte': mood.maxVotes } : {}),
+      sort_by: mood.sortBy,
+      page: 1,
+    },
+    { ottOnly, region }
+  );
+
+  const data = await fetchFromTMDB(`/discover/${type}`, params);
+  const raw = Array.isArray(data?.results) ? data.results : [];
+  const filtered = raw
+    .filter((item) => item && item.id && !item.adult && (item.poster_path || item.backdrop_path))
+    .filter((item) => !signals.existingIds.has(item.id))
+    .map((item) => ({
+      ...item,
+      media_type: type,
+      _recReason: mood.label.replace(/^[^\w]+/, '').trim(),
+    }));
+
+  if (!ottOnly) return filtered.slice(0, 20);
+
+  return enrichAndFilterWatchable(filtered, {
+    fallbackType: type,
+    region,
+    ottOnly: true,
+    limit: 20,
+  });
 };

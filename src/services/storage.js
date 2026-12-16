@@ -21,6 +21,9 @@ const normalizeProfile = (profile, index = 0) => ({
       ? profile.color
       : DEFAULT_COLORS[index % DEFAULT_COLORS.length],
   watchlist: Array.isArray(profile?.watchlist) ? profile.watchlist : [],
+  ...(Array.isArray(profile?.favorites)
+    ? { favorites: profile.favorites.filter((f) => f && f.id) }
+    : {}),
   history:
     profile?.history && typeof profile.history === 'object' && !Array.isArray(profile.history)
       ? profile.history

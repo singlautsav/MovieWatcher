@@ -330,4 +330,35 @@ describe('UserProvider and useUser', () => {
     });
     expect(latestCtx.data.profiles.some((p) => p.id === 'imported-1')).toBe(true);
   });
+
+  it('toggles best favorites cleanly without adding them to history or watchlist', () => {
+    mountProvider();
+
+    act(() => {
+      latestCtx.toggleFavorite({
+        id: 157336,
+        title: 'Interstellar',
+        release_date: '2014-11-05',
+        genres: [{ id: 878 }, { id: 18 }],
+        original_language: 'en',
+        vote_average: 8.4,
+      });
+    });
+
+    expect(latestCtx.isFavorite(157336)).toBe(true);
+    expect(latestCtx.activeProfile.favorites[0]).toMatchObject({
+      id: 157336,
+      media_type: 'movie',
+      genre_ids: [878, 18],
+      original_language: 'en',
+    });
+    expect(Object.keys(latestCtx.activeProfile.history)).toHaveLength(0);
+    expect(latestCtx.activeProfile.watchlist).toHaveLength(0);
+
+    act(() => {
+      latestCtx.toggleFavorite({ id: 157336 });
+    });
+    expect(latestCtx.isFavorite(157336)).toBe(false);
+    expect(latestCtx.activeProfile.favorites).toHaveLength(0);
+  });
 });

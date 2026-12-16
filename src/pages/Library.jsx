@@ -5,6 +5,7 @@ import {
   Clock,
   Compass,
   Film,
+  Heart,
   Play,
   Search,
   Star,
@@ -136,6 +137,10 @@ const Library = () => {
 
         <div className="library-header-meta">
           <div className="library-stats">
+            <Link to="/favorites" className="library-stat-pill library-fav-pill">
+              <Heart size={14} color="var(--primary)" fill="var(--primary)" />
+              <span>{activeProfile?.favorites?.length || 0} Favorites</span>
+            </Link>
             <span className="library-stat-pill">
               <Clock size={14} />
               <span>{historyList.length} Watching</span>
@@ -489,10 +494,29 @@ const Library = () => {
                           {entry.media_type === 'tv' ? 'TV' : 'Movie'}
                         </span>
                       )}
-                      <span className="library-stars-text" aria-label={`Rated ${entry.rating} out of 5`}>
-                        {'★'.repeat(entry.rating)}
-                        {'☆'.repeat(Math.max(0, 5 - entry.rating))}
-                      </span>
+                      <div className="fav-stars-row" role="group" aria-label={`Rated ${entry.rating} out of 5`}>
+                        {[1, 2, 3, 4, 5].map((starNum) => {
+                          const filled = entry.rating >= starNum;
+                          return (
+                            <button
+                              key={starNum}
+                              type="button"
+                              className={`fav-star-btn ${filled ? 'filled' : ''}`}
+                              onClick={() =>
+                                rateTitle(entry, entry.rating === starNum ? 0 : starNum)
+                              }
+                              aria-label={`Rate ${entry.title} ${starNum} out of 5 stars`}
+                              aria-pressed={filled}
+                            >
+                              <Star
+                                size={12}
+                                fill={filled ? '#eab308' : 'none'}
+                                color={filled ? '#eab308' : 'currentColor'}
+                              />
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
                   </div>
                 </article>

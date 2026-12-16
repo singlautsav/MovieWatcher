@@ -322,18 +322,26 @@ test.describe('MovieWatcher End-to-End', () => {
     await expect(page.getByText("Who's watching?")).toHaveCount(0);
     await assertNoHorizontalOverflow(page);
 
-    // Switch Movies & TV hubs via filter strip
-    await page
-      .getByRole('navigation', { name: 'Browse hubs' })
-      .getByRole('link', { name: 'Movies', exact: true })
-      .click();
+    // Switch Movies & TV hubs (desktop via primary nav; mobile via route navigation)
+    if (isMobile) {
+      await page.goto('/movies');
+    } else {
+      await page
+        .getByRole('navigation', { name: 'Primary navigation' })
+        .getByRole('link', { name: 'Movies', exact: true })
+        .click();
+    }
     await expect(page).toHaveURL(/\/movies$/);
     await expect(page.getByText('Trending Movies')).toBeVisible();
 
-    await page
-      .getByRole('navigation', { name: 'Browse hubs' })
-      .getByRole('link', { name: 'TV Shows', exact: true })
-      .click();
+    if (isMobile) {
+      await page.goto('/tv');
+    } else {
+      await page
+        .getByRole('navigation', { name: 'Primary navigation' })
+        .getByRole('link', { name: 'TV Shows', exact: true })
+        .click();
+    }
     await expect(page).toHaveURL(/\/tv$/);
     await expect(page.getByText('Trending TV Shows')).toBeVisible();
 

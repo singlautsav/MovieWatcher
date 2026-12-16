@@ -54,7 +54,7 @@ describe('Browse, Search, Explore, MovieCard, and Library workflows', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Fight Club' })).toBeInTheDocument();
     expect(screen.queryByText("Who's watching?")).not.toBeInTheDocument();
     expect(screen.getAllByLabelText(/Active profile: Personal/i).length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByRole('navigation', { name: 'Browse hubs' })).toBeInTheDocument();
+    expect(screen.getByRole('navigation', { name: 'Primary navigation' })).toBeInTheDocument();
   });
 
   it('MovieCard never renders S1 E1 on movies and renders S# E# only on TV items', () => {

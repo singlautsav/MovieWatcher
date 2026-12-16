@@ -14,6 +14,7 @@ import {
   getNetworkContent,
   getBollywoodHits,
   getHollywoodBlockbusters,
+  getFreshOTTReleases,
   getRomanceMovies,
   getDocumentaries,
   getSciFiMovies,
@@ -26,36 +27,36 @@ import {
   getRealityTV,
   getCrimeTV,
 } from '../services/tmdb';
-import { generateRecommendations } from '../services/recommendations';
+import { enrichAndFilterWatchable } from '../services/availability';
+import {
+  generateMoodRecommendations,
+  generateRecommendations,
+} from '../services/recommendations';
 
-// Module-level stable fetcher functions so Row/Banner never re-fetch on state updates
-const fetchBannerMovie = () => getTrending('movie', 'day');
-const fetchBannerTv = () => getTrending('tv', 'day');
-const fetchBannerAll = () => getTrending('all', 'day');
-
-const fetchTrendingMovies = () => getTrending('movie', 'week');
 const fetchTopRatedMovies = () => getTopRated('movie');
-const fetchTrendingTv = () => getTrending('tv', 'week');
-
 const fetchNetflixOriginals = () => getNetworkContent(213, 'tv');
 const fetchAmazonOriginals = () => getNetworkContent(1024, 'tv');
 const fetchHboMax = () => getNetworkContent(49, 'tv');
 const fetchAppleTv = () => getNetworkContent(3186, 'tv');
 const fetchDisneyPlus = () => getNetworkContent(2739, 'tv');
 
-const HUB_FILTER_LINKS = [
-  { to: '/', label: 'All' },
-  { to: '/movies', label: 'Movies' },
-  { to: '/tv', label: 'TV Shows' },
-  { to: '/explore/movie', label: 'Explore Movies' },
-  { to: '/explore/tv', label: 'Explore TV' },
-  { to: '/library', label: 'My List' },
-];
+const filterRowPayload = async (data, { fallbackType, region }) => {
+  if (!data) return null;
+  const raw = Array.isArray(data.results) ? data.results : [];
+  const verified = await enrichAndFilterWatchable(raw, {
+    fallbackType,
+    region,
+    ottOnly: true,
+  });
+  return { ...data, results: verified };
+};
 
 const Home = () => {
   const location = useLocation();
-  const { activeProfile, removeFromHistory, toggleWatchlist } = useUser();
+  const { activeProfile, removeFromHistory, toggleWatchlist, watchRegion } = useUser();
+
   const [recommendations, setRecommendations] = useState({ movies: [], tv: [] });
+  const [starterPicks, setStarterPicks] = useState([]);
   const [retryCount, setRetryCount] = useState(0);
   const [fetchStats, setFetchStats] = useState({ success: 0, error: 0 });
   const [bannerOk, setBannerOk] = useState(true);
@@ -76,23 +77,41 @@ const Home = () => {
   useEffect(() => {
     setFetchStats({ success: 0, error: 0 });
     setBannerOk(true);
-  }, [mode, retryCount]);
+  }, [mode, retryCount, watchRegion]);
 
   useEffect(() => {
     let cancelled = false;
     const fetchRecs = async () => {
       if (!credentialsPresent) {
         setRecommendations({ movies: [], tv: [] });
+        setStarterPicks([]);
         return;
       }
       try {
-        const recs = await generateRecommendations(activeProfile);
-        if (!cancelled) {
-          setRecommendations(recs || { movies: [], tv: [] });
+        const recs = await generateRecommendations(activeProfile, {
+          ottOnly: true,
+          region: watchRegion,
+        });
+        if (cancelled) return;
+        const nextRecs = recs || { movies: [], tv: [] };
+        setRecommendations(nextRecs);
+
+        if (nextRecs.movies.length === 0 && nextRecs.tv.length === 0) {
+          const picks = await generateMoodRecommendations('tonight', activeProfile, {
+            mediaType: mode === 'tv' ? 'tv' : 'movie',
+            region: watchRegion,
+            ottOnly: true,
+          });
+          if (!cancelled) {
+            setStarterPicks(Array.isArray(picks) ? picks : []);
+          }
+        } else {
+          setStarterPicks([]);
         }
       } catch {
         if (!cancelled) {
           setRecommendations({ movies: [], tv: [] });
+          setStarterPicks([]);
         }
       }
     };
@@ -100,7 +119,50 @@ const Home = () => {
     return () => {
       cancelled = true;
     };
-  }, [activeProfile, credentialsPresent, retryCount]);
+  }, [activeProfile, credentialsPresent, retryCount, watchRegion, mode]);
+
+  const fetchBanner = useCallback(async () => {
+    const target = mode === 'movie' ? 'movie' : mode === 'tv' ? 'tv' : 'all';
+    const data = await getTrending(target, 'day');
+    return filterRowPayload(data, {
+      fallbackType: mode === 'tv' ? 'tv' : 'movie',
+      region: watchRegion,
+    });
+  }, [mode, watchRegion]);
+
+  const fetchTrendingMovies = useCallback(async () => {
+    const data = await getTrending('movie', 'week');
+    return filterRowPayload(data, {
+      fallbackType: 'movie',
+      region: watchRegion,
+    });
+  }, [watchRegion]);
+
+  const fetchTrendingTv = useCallback(async () => {
+    const data = await getTrending('tv', 'week');
+    return filterRowPayload(data, {
+      fallbackType: 'tv',
+      region: watchRegion,
+    });
+  }, [watchRegion]);
+
+  const fetchFreshOttMovies = useCallback(
+    () => getFreshOTTReleases('movie', 1, watchRegion),
+    [watchRegion]
+  );
+
+  const fetchBollywoodOtt = useCallback(async () => {
+    const data = await getBollywoodHits();
+    return filterRowPayload(data, {
+      fallbackType: 'movie',
+      region: watchRegion,
+    });
+  }, [watchRegion]);
+
+  const fetchHollywoodOtt = useCallback(
+    () => getHollywoodBlockbusters(watchRegion),
+    [watchRegion]
+  );
 
   const handleRowStatusChange = useCallback((ok) => {
     setFetchStats((prev) => ({
@@ -133,13 +195,6 @@ const Home = () => {
     [toggleWatchlist]
   );
 
-  const bannerFetcher =
-    mode === 'movie'
-      ? fetchBannerMovie
-      : mode === 'tv'
-        ? fetchBannerTv
-        : fetchBannerAll;
-
   const showTMDBError =
     !credentialsPresent || (fetchStats.error > 0 && fetchStats.success === 0);
 
@@ -147,7 +202,7 @@ const Home = () => {
     <div className="home-dashboard page-enter">
       {/* Banner */}
       <Banner
-        fetchFunction={bannerFetcher}
+        fetchFunction={fetchBanner}
         type={mode === 'tv' ? 'tv' : 'movie'}
         refreshToken={retryCount}
         suppressError
@@ -157,22 +212,6 @@ const Home = () => {
       <div
         className={`home-rows-container ${!bannerOk || !credentialsPresent ? 'home-rows-no-banner' : ''}`}
       >
-        {/* Quick Hub & Explore Filter Pill Strip */}
-        <nav className="hub-filter-strip" aria-label="Browse hubs">
-          {HUB_FILTER_LINKS.map((link) => {
-            const active = location.pathname === link.to;
-            return (
-              <Link
-                key={link.to}
-                to={link.to}
-                className={`hub-filter-pill ${active ? 'active' : ''}`}
-              >
-                {link.label}
-              </Link>
-            );
-          })}
-        </nav>
-
         {/* Glassmorphic Error / Retry Banner on TMDB Failure or Missing Credentials */}
         {showTMDBError && (
           <div className="home-error-banner glass-panel" role="alert">
@@ -236,12 +275,35 @@ const Home = () => {
           />
         )}
 
+        {/* Personalized Recommendations (or Cold-Start Watchable Picks) */}
+        {(mode === 'all' || mode === 'movie') && recommendations.movies.length > 0 && (
+          <Row title="Movies You'd Love" dataList={recommendations.movies} type="movie" />
+        )}
+        {(mode === 'all' || mode === 'tv') && recommendations.tv.length > 0 && (
+          <Row title="TV Shows You'll Love" dataList={recommendations.tv} type="tv" />
+        )}
+        {recommendations.movies.length === 0 &&
+          recommendations.tv.length === 0 &&
+          starterPicks.length > 0 && (
+            <Row
+              title="Top Picks to Watch Now"
+              dataList={starterPicks}
+              type={mode === 'tv' ? 'tv' : 'movie'}
+            />
+          )}
+
         {/* Movies Hub */}
         {(mode === 'all' || mode === 'movie') && (
           <>
-            {recommendations.movies.length > 0 && (
-              <Row title="Movies You'd Love" dataList={recommendations.movies} type="movie" />
-            )}
+            <Row
+              title="Fresh on OTT"
+              fetchFunction={fetchFreshOttMovies}
+              endpoint="/discover/movie?with_release_type=4|5&sort_by=primary_release_date.desc&vote_count.gte=20"
+              type="movie"
+              refreshToken={retryCount}
+              suppressError
+              onStatusChange={handleRowStatusChange}
+            />
             <Row
               title="Trending Movies"
               fetchFunction={fetchTrendingMovies}
@@ -262,7 +324,7 @@ const Home = () => {
             />
             <Row
               title="Bollywood Hits"
-              fetchFunction={getBollywoodHits}
+              fetchFunction={fetchBollywoodOtt}
               endpoint="/discover/movie?with_original_language=hi&sort_by=popularity.desc"
               type="movie"
               refreshToken={retryCount}
@@ -271,8 +333,8 @@ const Home = () => {
             />
             <Row
               title="Hollywood Blockbusters"
-              fetchFunction={getHollywoodBlockbusters}
-              endpoint="/discover/movie?with_original_language=en&sort_by=popularity.desc"
+              fetchFunction={fetchHollywoodOtt}
+              endpoint="/discover/movie?with_original_language=en&with_release_type=4|5&sort_by=popularity.desc"
               type="movie"
               refreshToken={retryCount}
               suppressError
@@ -281,7 +343,7 @@ const Home = () => {
             <Row
               title="Action Thrillers"
               fetchFunction={getActionMovies}
-              endpoint="/discover/movie?with_genres=28"
+              endpoint="/discover/movie?with_genres=28&with_release_type=4|5"
               type="movie"
               refreshToken={retryCount}
               suppressError
@@ -290,7 +352,7 @@ const Home = () => {
             <Row
               title="Sci-Fi & Fantasy"
               fetchFunction={getSciFiMovies}
-              endpoint="/discover/movie?with_genres=878"
+              endpoint="/discover/movie?with_genres=878&with_release_type=4|5"
               type="movie"
               refreshToken={retryCount}
               suppressError
@@ -299,7 +361,7 @@ const Home = () => {
             <Row
               title="Comedies"
               fetchFunction={getComedyMovies}
-              endpoint="/discover/movie?with_genres=35"
+              endpoint="/discover/movie?with_genres=35&with_release_type=4|5"
               type="movie"
               refreshToken={retryCount}
               suppressError
@@ -308,7 +370,7 @@ const Home = () => {
             <Row
               title="Romance"
               fetchFunction={getRomanceMovies}
-              endpoint="/discover/movie?with_genres=10749"
+              endpoint="/discover/movie?with_genres=10749&with_release_type=4|5"
               type="movie"
               refreshToken={retryCount}
               suppressError
@@ -317,7 +379,7 @@ const Home = () => {
             <Row
               title="Crime Thrillers"
               fetchFunction={getCrimeMovies}
-              endpoint="/discover/movie?with_genres=80"
+              endpoint="/discover/movie?with_genres=80&with_release_type=4|5"
               type="movie"
               refreshToken={retryCount}
               suppressError
@@ -326,7 +388,7 @@ const Home = () => {
             <Row
               title="Horror Flicks"
               fetchFunction={getHorrorMovies}
-              endpoint="/discover/movie?with_genres=27"
+              endpoint="/discover/movie?with_genres=27&with_release_type=4|5"
               type="movie"
               refreshToken={retryCount}
               suppressError
@@ -335,7 +397,7 @@ const Home = () => {
             <Row
               title="Family Friendly"
               fetchFunction={getFamilyMovies}
-              endpoint="/discover/movie?with_genres=10751"
+              endpoint="/discover/movie?with_genres=10751&with_release_type=4|5"
               type="movie"
               refreshToken={retryCount}
               suppressError
@@ -344,7 +406,7 @@ const Home = () => {
             <Row
               title="Animation"
               fetchFunction={getAnimationMovies}
-              endpoint="/discover/movie?with_genres=16"
+              endpoint="/discover/movie?with_genres=16&with_release_type=4|5"
               type="movie"
               refreshToken={retryCount}
               suppressError
@@ -353,7 +415,7 @@ const Home = () => {
             <Row
               title="Documentaries"
               fetchFunction={getDocumentaries}
-              endpoint="/discover/movie?with_genres=99"
+              endpoint="/discover/movie?with_genres=99&with_release_type=4|5"
               type="movie"
               refreshToken={retryCount}
               suppressError
@@ -365,9 +427,6 @@ const Home = () => {
         {/* TV Shows Hub */}
         {(mode === 'all' || mode === 'tv') && (
           <>
-            {recommendations.tv.length > 0 && (
-              <Row title="TV Shows You'll Love" dataList={recommendations.tv} type="tv" />
-            )}
             <Row
               title="Trending TV Shows"
               fetchFunction={fetchTrendingTv}

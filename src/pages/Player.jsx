@@ -22,6 +22,7 @@ import {
   AlertCircle,
   RotateCcw,
   Home,
+  Heart,
 } from 'lucide-react';
 import { useUser } from '../context/userContext';
 import MovieCard from '../components/MovieCard';
@@ -32,6 +33,10 @@ import {
   getAvailableProviders,
   probeAllProvidersClientSide,
 } from '../services/providers';
+import {
+  analyzeAvailability,
+  isFutureDate,
+} from '../services/availability';
 
 const parsePositiveInt = (value) => {
   if (value == null || value === '') return null;
@@ -72,8 +77,11 @@ const Player = () => {
     getWatchedProgress,
     toggleWatchlist,
     isInWatchlist,
+    toggleFavorite,
+    isFavorite,
     rateTitle,
     getTitleRating,
+    watchRegion,
   } = useUser();
 
   const [details, setDetails] = useState(null);
@@ -653,6 +661,11 @@ const Player = () => {
     handleNextEpisode,
   ]);
 
+  const availability = useMemo(
+    () => (details ? analyzeAvailability(details, mediaType, watchRegion) : null),
+    [details, mediaType, watchRegion]
+  );
+
   if (detailsError) {
     return (
       <div className="player-page page-enter">
@@ -713,6 +726,7 @@ const Player = () => {
 
   const currentEp = seasonData?.episodes?.find((e) => e.episode_number === episode);
   const savedInWatchlist = isInWatchlist(details.id);
+  const savedInFavorites = isFavorite(details.id);
   const personalRating = getTitleRating(details.id);
 
   // Watched episode status using watchedEpisodes array (fallback to legacy season/episode)
@@ -1002,6 +1016,21 @@ const Player = () => {
               <span>{savedInWatchlist ? 'In List' : '+ My List'}</span>
             </button>
 
+            {/* Favorite Toggle (feeds best-favorites recommendations) */}
+            <button
+              type="button"
+              className={`player-favorite-btn ${savedInFavorites ? 'in-favorites' : ''}`}
+              onClick={() => toggleFavorite({ ...details, media_type: mediaType })}
+              aria-label={
+                savedInFavorites ? 'Remove from Favorites' : 'Add to Favorites'
+              }
+              aria-pressed={savedInFavorites}
+              title={savedInFavorites ? 'In Best Favorites' : 'Add to Best Favorites'}
+            >
+              <Heart size={14} fill={savedInFavorites ? 'currentColor' : 'none'} />
+              <span>{savedInFavorites ? 'Favorited' : 'Favorite'}</span>
+            </button>
+
             {/* Personal 1-5 Star Rating */}
             <div className="player-personal-rating" role="group" aria-label="Rate this title">
               {[1, 2, 3, 4, 5].map((starNum) => {
@@ -1105,6 +1134,54 @@ const Player = () => {
           </div>
         </div>
       </div>
+
+      {/* Availability Warning Banner when title is not yet on OTT / Digital */}
+      {availability &&
+        (availability.status === 'theatrical_only' || availability.status === 'upcoming') && (
+          <div className={`player-availability-banner glass-panel ${availability.status}`} role="status">
+            <div className="player-availability-info">
+              <AlertCircle
+                size={18}
+                color={availability.status === 'upcoming' ? '#f87171' : '#fbbf24'}
+                style={{ flexShrink: 0 }}
+              />
+              <div>
+                <strong>
+                  {availability.status === 'upcoming'
+                    ? 'Not Released Yet — Coming Soon'
+                    : 'In Theaters Only — Not on OTT Yet'}
+                </strong>
+                <p>
+                  {availability.status === 'upcoming'
+                    ? `This title has not been released yet${availability.releaseDate ? ` (scheduled ${availability.releaseDate})` : ''}.`
+                    : 'No official Digital, OTT, or Blu-ray print is available yet. Third-party servers may only have low-quality cam prints or fail to load.'}
+                  {availability.expectedDigitalDate &&
+                    ` Expected Digital release: ${availability.expectedDigitalDate}.`}
+                </p>
+              </div>
+            </div>
+            <div className="player-availability-actions">
+              {trailerKey && (
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => setTrailerModalOpen(true)}
+                >
+                  <Film size={14} />
+                  <span>Watch Trailer</span>
+                </button>
+              )}
+              <button
+                type="button"
+                className={`player-watchlist-btn ${savedInWatchlist ? 'in-list' : ''}`}
+                onClick={() => toggleWatchlist({ ...details, media_type: mediaType })}
+              >
+                {savedInWatchlist ? <Check size={14} /> : <Plus size={14} />}
+                <span>{savedInWatchlist ? 'In List' : 'Save for OTT'}</span>
+              </button>
+            </div>
+          </div>
+        )}
 
       {/* Non-blocking Slow-Load Helper Bar */}
       {showSlowHelper && !iframeLoaded && workingProviders.length > 1 && (
@@ -1589,10 +1666,11 @@ const Player = () => {
         const seen = new Set();
         const combined = [];
         for (const item of [...recs, ...sim]) {
-          if (item?.id && !seen.has(item.id)) {
-            seen.add(item.id);
-            combined.push(item);
-          }
+          if (!item?.id || seen.has(item.id)) continue;
+          const relDate = item.release_date || item.first_air_date;
+          if (relDate && isFutureDate(relDate)) continue;
+          seen.add(item.id);
+          combined.push(item);
         }
         if (combined.length === 0) return null;
         return (

@@ -5,14 +5,23 @@ import {
   fetchFromTMDB,
   getTopRated8Plus,
   getNewReleases,
+  getFreshOTTReleases,
   getFamilyNight,
   getHiddenGems,
   discoverContent,
 } from '../services/tmdb';
+import { enrichAndFilterWatchable } from '../services/availability';
+import { useUser } from '../context/userContext';
 import MovieCard from '../components/MovieCard';
 import { Search as SearchIcon, X, Clock, Trash2, Flame, RotateCcw } from 'lucide-react';
 
 const DISCOVERY_CHIPS = [
+  {
+    id: 'fresh_ott',
+    label: '📺 Fresh on OTT',
+    fetcher: (page = 1, region = 'ALL') => getFreshOTTReleases('movie', page, region),
+    defaultType: 'movie',
+  },
   {
     id: 'trending',
     label: '🔥 Trending Today',
@@ -75,6 +84,7 @@ const SearchSkeleton = () => (
 );
 
 const Search = () => {
+  const { watchRegion } = useUser();
   const [searchParams, setSearchParams] = useSearchParams();
   const initialQuery = searchParams.get('q') || '';
   const [query, setQuery] = useState(initialQuery);
@@ -104,7 +114,7 @@ const Search = () => {
     } catch {
       // Ignore localStorage errors
     }
-  }, []);
+  }, [watchRegion]);
 
   const saveRecentSearch = useCallback((searchTerm) => {
     const term = searchTerm.trim();
@@ -163,9 +173,15 @@ const Search = () => {
         }
 
         const raw = Array.isArray(data.results) ? data.results : [];
-        const filtered = raw.filter(
+        const baseFiltered = raw.filter(
           (item) => item.media_type === 'movie' || item.media_type === 'tv'
         );
+        const filtered = await enrichAndFilterWatchable(baseFiltered, {
+          region: watchRegion,
+          ottOnly: false,
+        });
+        if (requestId !== requestIdRef.current) return;
+
         setResults((prev) => {
           if (!append) return filtered;
           const existing = new Set(prev.map((i) => `${i.media_type}-${i.id}`));
@@ -186,7 +202,7 @@ const Search = () => {
         }
       }
     },
-    [saveRecentSearch]
+    [saveRecentSearch, watchRegion]
   );
 
   // Fetch chip results with multi-page infinite scroll support
@@ -201,7 +217,7 @@ const Search = () => {
     if (!append) setResults([]);
 
     try {
-      const data = await chip.fetcher(pageNum);
+      const data = await chip.fetcher(pageNum, watchRegion);
       if (requestId !== requestIdRef.current) return;
 
       if (!data) {
@@ -211,12 +227,19 @@ const Search = () => {
       }
 
       const raw = Array.isArray(data.results) ? data.results : [];
-      const withType = raw
+      const baseWithType = raw
         .filter((item) => item.media_type !== 'person')
         .map((item) => ({
           ...item,
           media_type: item.media_type || chip.defaultType,
         }));
+      const withType = await enrichAndFilterWatchable(baseWithType, {
+        fallbackType: chip.defaultType,
+        region: watchRegion,
+        ottOnly: false,
+      });
+      if (requestId !== requestIdRef.current) return;
+
       setResults((prev) => {
         if (!append) return withType;
         const existing = new Set(prev.map((i) => `${i.media_type}-${i.id}`));
@@ -233,7 +256,7 @@ const Search = () => {
         setLoading(false);
       }
     }
-  }, []);
+  }, [watchRegion]);
 
   // Handle activeChip click
   const handleChipClick = (chipId) => {

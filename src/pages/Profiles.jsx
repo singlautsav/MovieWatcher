@@ -11,8 +11,10 @@ import {
   Check,
   X,
   ArrowLeft,
+  Globe,
 } from 'lucide-react';
 import { exportUserData, parseImportedUserData } from '../services/storage';
+import { WATCH_REGIONS } from '../services/availability';
 
 const COLORS = ['#e50914', '#3b82f6', '#10b981', '#f59e0b', '#8b5cf6'];
 
@@ -21,6 +23,8 @@ const Profiles = () => {
   const {
     data,
     activeProfile,
+    watchRegion,
+    setWatchRegion,
     setActiveProfileId,
     createProfile,
     renameProfile,
@@ -221,6 +225,27 @@ const Profiles = () => {
             </div>
           </form>
         )}
+
+        <div className="profiles-region-bar glass-panel">
+          <div className="profiles-region-label">
+            <Globe size={16} color="var(--primary)" />
+            <span>
+              OTT Region for <strong>{activeProfile?.name || 'Personal'}</strong>
+            </span>
+          </div>
+          <select
+            aria-label="OTT streaming region for active profile"
+            value={watchRegion}
+            onChange={(e) => setWatchRegion(e.target.value)}
+            className="custom-select profiles-region-select"
+          >
+            {WATCH_REGIONS.map((r) => (
+              <option key={r.code} value={r.code}>
+                {r.label}
+              </option>
+            ))}
+          </select>
+        </div>
 
         <div className="profiles-backup-bar">
           {data.profiles.length > 0 && (

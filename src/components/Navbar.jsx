@@ -2,25 +2,42 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useState, useEffect, useRef } from 'react';
 import {
   Bookmark,
+  Check,
+  ChevronDown,
   Compass,
   Film,
+  Globe,
+  Heart,
   Home,
   Radio,
   Search as SearchIcon,
+  Settings,
   Star,
   User,
   X,
 } from 'lucide-react';
 import { searchContent } from '../services/tmdb';
+import { WATCH_REGIONS } from '../services/availability';
 import { useUser } from '../context/userContext';
 
 const Navbar = () => {
   const location = useLocation();
   const navigate = useNavigate();
-  const { activeProfile } = useUser();
+  const {
+    data,
+    activeProfile,
+    setActiveProfileId,
+    watchRegion,
+    setWatchRegion,
+  } = useUser();
   const isActive = (path) => (location.pathname === path ? 'active' : '');
   const isExploreActive = location.pathname.startsWith('/explore') ? 'active' : '';
   const [show, setShow] = useState(false);
+
+  // Profile & Region menu state ('desktop' | 'mobile' | null)
+  const [profileMenuTarget, setProfileMenuTarget] = useState(null);
+  const profileDesktopRef = useRef(null);
+  const profileMobileRef = useRef(null);
 
   // Live search states
   const [searchOpen, setSearchOpen] = useState(false);
@@ -38,16 +55,24 @@ const Navbar = () => {
     return () => window.removeEventListener('scroll', handleScroll);
   }, []);
 
-  // Close live search popover when clicking outside or pressing Escape
+  // Close live search and profile popovers when clicking outside or pressing Escape
   useEffect(() => {
     const handleClickOutside = (e) => {
       if (searchContainerRef.current && !searchContainerRef.current.contains(e.target)) {
         setSearchOpen(false);
       }
+      const inDesktopProfile =
+        profileDesktopRef.current && profileDesktopRef.current.contains(e.target);
+      const inMobileProfile =
+        profileMobileRef.current && profileMobileRef.current.contains(e.target);
+      if (!inDesktopProfile && !inMobileProfile) {
+        setProfileMenuTarget(null);
+      }
     };
     const handleKeyDown = (e) => {
       if (e.key === 'Escape') {
         setSearchOpen(false);
+        setProfileMenuTarget(null);
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
@@ -57,6 +82,10 @@ const Navbar = () => {
       document.removeEventListener('keydown', handleKeyDown);
     };
   }, []);
+
+  useEffect(() => {
+    setProfileMenuTarget(null);
+  }, [location.pathname]);
 
   // Debounced search for live popover
   useEffect(() => {
@@ -175,10 +204,7 @@ const Navbar = () => {
         </div>
 
         {/* Desktop right side: Instant Live Search Popover & Profile Pill */}
-        <div
-          className="nav-right-desktop"
-          style={{ display: 'flex', alignItems: 'center', gap: '1.25rem' }}
-        >
+        <div className="nav-right-desktop">
           <div className="live-search-container" ref={searchContainerRef}>
             <form onSubmit={handleSearchSubmit} className="live-search-input-wrapper">
               <SearchIcon size={18} color="var(--text-muted)" style={{ flexShrink: 0 }} />
@@ -329,11 +355,121 @@ const Navbar = () => {
           </div>
 
           {activeProfile && (
-            <Link
-              to="/profiles"
-              className="nav-profile-pill"
-              title="Manage Profiles"
-              aria-label={`Active profile: ${activeProfile.name}. Manage profiles`}
+            <div className="nav-profile-menu-wrap" ref={profileDesktopRef}>
+              <button
+                type="button"
+                className={`nav-profile-pill ${profileMenuTarget === 'desktop' ? 'active' : ''}`}
+                onClick={() =>
+                  setProfileMenuTarget((prev) => (prev === 'desktop' ? null : 'desktop'))
+                }
+                aria-expanded={profileMenuTarget === 'desktop'}
+                aria-haspopup="dialog"
+                title="Profile & OTT Region"
+                aria-label={`Active profile: ${activeProfile.name}. Region: ${watchRegion}. Open profile and region menu`}
+              >
+                <span
+                  className="nav-profile-avatar"
+                  style={{ backgroundColor: activeProfile.color || 'var(--primary)' }}
+                >
+                  <User size={13} color="white" />
+                </span>
+                <span className="nav-profile-name">{activeProfile.name}</span>
+                <ChevronDown
+                  size={13}
+                  className={`nav-profile-chevron ${profileMenuTarget === 'desktop' ? 'open' : ''}`}
+                />
+              </button>
+
+              {profileMenuTarget === 'desktop' && (
+                <div className="nav-profile-popover glass-panel" role="dialog" aria-label="Profile and region settings">
+                  <div className="nav-profile-popover-section">
+                    <div className="nav-profile-popover-label">
+                      <Globe size={13} />
+                      <span>Region</span>
+                    </div>
+                    <select
+                      aria-label="Profile OTT region"
+                      value={watchRegion}
+                      onChange={(e) => setWatchRegion(e.target.value)}
+                      className="custom-select nav-profile-region-select"
+                    >
+                      {WATCH_REGIONS.map((r) => (
+                        <option key={r.code} value={r.code}>
+                          {r.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {data.profiles.length > 1 && (
+                    <div className="nav-profile-popover-section">
+                      <div className="nav-profile-popover-label">
+                        <User size={13} />
+                        <span>Switch Profile</span>
+                      </div>
+                      <div className="nav-profile-switcher-list">
+                        {data.profiles.map((p) => {
+                          const isCurrent = p.id === activeProfile.id;
+                          return (
+                            <button
+                              key={p.id}
+                              type="button"
+                              className={`nav-profile-switch-item ${isCurrent ? 'active' : ''}`}
+                              onClick={() => {
+                                setActiveProfileId(p.id);
+                                setProfileMenuTarget(null);
+                              }}
+                            >
+                              <span
+                                className="nav-profile-avatar"
+                                style={{ backgroundColor: p.color || 'var(--primary)' }}
+                              >
+                                <User size={12} color="white" />
+                              </span>
+                              <span className="nav-profile-switch-name">{p.name}</span>
+                              {isCurrent && <Check size={13} className="nav-profile-switch-check" />}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  <Link
+                    to="/favorites"
+                    className="nav-profile-manage-link"
+                    onClick={() => setProfileMenuTarget(null)}
+                  >
+                    <Heart size={14} color="var(--primary)" />
+                    <span>Best Favorites &amp; Taste</span>
+                  </Link>
+
+                  <Link
+                    to="/profiles"
+                    className="nav-profile-manage-link"
+                    onClick={() => setProfileMenuTarget(null)}
+                  >
+                    <Settings size={14} />
+                    <span>Manage Profiles</span>
+                  </Link>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {activeProfile && (
+          <div className="nav-profile-menu-wrap nav-profile-mobile" ref={profileMobileRef}>
+            <button
+              type="button"
+              className={`nav-profile-pill ${profileMenuTarget === 'mobile' ? 'active' : ''}`}
+              onClick={() =>
+                setProfileMenuTarget((prev) => (prev === 'mobile' ? null : 'mobile'))
+              }
+              aria-expanded={profileMenuTarget === 'mobile'}
+              aria-haspopup="dialog"
+              title="Profile & OTT Region"
+              aria-label={`Active profile: ${activeProfile.name}. Region: ${watchRegion}. Open profile and region menu`}
             >
               <span
                 className="nav-profile-avatar"
@@ -342,25 +478,49 @@ const Navbar = () => {
                 <User size={13} color="white" />
               </span>
               <span className="nav-profile-name">{activeProfile.name}</span>
-            </Link>
-          )}
-        </div>
+            </button>
 
-        {activeProfile && (
-          <Link
-            to="/profiles"
-            className="nav-profile-pill nav-profile-mobile"
-            title="Manage Profiles"
-            aria-label={`Active profile: ${activeProfile.name}. Manage profiles`}
-          >
-            <span
-              className="nav-profile-avatar"
-              style={{ backgroundColor: activeProfile.color || 'var(--primary)' }}
-            >
-              <User size={13} color="white" />
-            </span>
-            <span className="nav-profile-name">{activeProfile.name}</span>
-          </Link>
+            {profileMenuTarget === 'mobile' && (
+              <div className="nav-profile-popover glass-panel" role="dialog" aria-label="Profile and region settings">
+                <div className="nav-profile-popover-section">
+                  <div className="nav-profile-popover-label">
+                    <Globe size={13} />
+                    <span>Region</span>
+                  </div>
+                  <select
+                    aria-label="Profile OTT region"
+                    value={watchRegion}
+                    onChange={(e) => setWatchRegion(e.target.value)}
+                    className="custom-select nav-profile-region-select"
+                  >
+                    {WATCH_REGIONS.map((r) => (
+                      <option key={r.code} value={r.code}>
+                        {r.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <Link
+                  to="/favorites"
+                  className="nav-profile-manage-link"
+                  onClick={() => setProfileMenuTarget(null)}
+                >
+                  <Heart size={14} color="var(--primary)" />
+                  <span>Best Favorites &amp; Taste</span>
+                </Link>
+
+                <Link
+                  to="/profiles"
+                  className="nav-profile-manage-link"
+                  onClick={() => setProfileMenuTarget(null)}
+                >
+                  <Settings size={14} />
+                  <span>Manage Profiles</span>
+                </Link>
+              </div>
+            )}
+          </div>
         )}
       </nav>
 

@@ -89,6 +89,17 @@ const MovieCard = ({ item, type, isLargeRow, onRemove, showProgress }) => {
 
         {showProgress && <div className="continue-resume-pill">Resume</div>}
 
+        {!showProgress && item._availabilityStatus === 'theatrical_only' && (
+          <div className="card-avail-pill theatrical" title="Currently in theaters only — not on OTT yet">
+            In Theaters
+          </div>
+        )}
+        {!showProgress && item._availabilityStatus === 'upcoming' && (
+          <div className="card-avail-pill upcoming" title="Not released yet">
+            Coming Soon
+          </div>
+        )}
+
         {showEpisodeBadge && (
           <div
             className="card-episode-badge"

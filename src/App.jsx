@@ -10,6 +10,7 @@ const LiveTV = lazy(() => import('./pages/LiveTV'));
 const Search = lazy(() => import('./pages/Search'));
 const Grid = lazy(() => import('./pages/Grid'));
 const Library = lazy(() => import('./pages/Library'));
+const Favorites = lazy(() => import('./pages/Favorites'));
 const Profiles = lazy(() => import('./pages/Profiles'));
 const NotFound = lazy(() => import('./pages/NotFound'));
 
@@ -26,6 +27,7 @@ const AppContent = () => {
           <Route path="/search" element={<Search />} />
           <Route path="/grid" element={<Grid />} />
           <Route path="/library" element={<Library />} />
+          <Route path="/favorites" element={<Favorites />} />
           <Route path="/play/:type/:id" element={<Player />} />
           <Route path="/live" element={<LiveTV />} />
           <Route path="/profiles" element={<Profiles />} />

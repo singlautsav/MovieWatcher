@@ -1,5 +1,12 @@
 import { useState, useCallback, useRef, useEffect, useLayoutEffect } from 'react';
 import { ensurePersonalProfile, loadUserData, saveUserData } from '../services/storage';
+import {
+  getStoredOttOnlyMode,
+  getStoredWatchRegion,
+  setStoredOttOnlyMode,
+  setStoredWatchRegion,
+  WATCH_REGIONS,
+} from '../services/availability';
 import { UserContext } from './userContext';
 
 const ACTIVE_PROFILE_KEY = 'activeProfileId';
@@ -43,6 +50,8 @@ export const UserProvider = ({ children }) => {
     };
   });
 
+  const [ottOnly, setOttOnlyState] = useState(() => getStoredOttOnlyMode());
+
   const { data, activeProfileId } = state;
 
   useEffect(() => {
@@ -52,6 +61,11 @@ export const UserProvider = ({ children }) => {
 
   const activeProfile =
     data.profiles.find((p) => p.id === activeProfileId) || data.profiles[0] || null;
+
+  const watchRegion =
+    activeProfile?.region && WATCH_REGIONS.some((r) => r.code === activeProfile.region)
+      ? activeProfile.region
+      : getStoredWatchRegion();
 
   const activeProfileRef = useRef(activeProfile);
   useLayoutEffect(() => {
@@ -190,6 +204,71 @@ export const UserProvider = ({ children }) => {
     (itemId) => {
       if (!activeProfile) return false;
       return activeProfile.watchlist.some((w) => w.id === itemId);
+    },
+    [activeProfile]
+  );
+
+  const toggleFavorite = useCallback(
+    (item) => {
+      if (!item?.id) return;
+      updateState((prev) => {
+        const currentProfile =
+          prev.data.profiles.find((p) => p.id === prev.activeProfileId) || prev.data.profiles[0];
+        if (!currentProfile) return prev;
+
+        const currentFavs = Array.isArray(currentProfile.favorites) ? currentProfile.favorites : [];
+        const isSaved = currentFavs.some((f) => f.id === item.id);
+
+        let newFavorites;
+        if (isSaved) {
+          newFavorites = currentFavs.filter((f) => f.id !== item.id);
+        } else {
+          const mediaType =
+            item.media_type === 'tv' || item.media_type === 'movie'
+              ? item.media_type
+              : item.first_air_date && !item.release_date
+                ? 'tv'
+                : 'movie';
+          const genreIds = Array.isArray(item.genre_ids)
+            ? item.genre_ids
+            : Array.isArray(item.genres)
+              ? item.genres.map((g) => g.id).filter(Boolean)
+              : [];
+          const normalizedFav = {
+            id: item.id,
+            media_type: mediaType,
+            title: item.title || item.name || 'Untitled',
+            poster_path: item.poster_path || null,
+            backdrop_path: item.backdrop_path || null,
+            genre_ids: genreIds,
+            ...(item.original_language ? { original_language: item.original_language } : {}),
+            vote_average: item.vote_average ?? null,
+            ...(item.release_date ? { release_date: item.release_date } : {}),
+            ...(item.first_air_date ? { first_air_date: item.first_air_date } : {}),
+            addedAt: Date.now(),
+          };
+          newFavorites = [normalizedFav, ...currentFavs];
+        }
+
+        return {
+          ...prev,
+          data: {
+            ...prev.data,
+            profiles: prev.data.profiles.map((p) =>
+              p.id === currentProfile.id ? { ...p, favorites: newFavorites } : p
+            ),
+          },
+        };
+      });
+    },
+    [updateState]
+  );
+
+  const isFavorite = useCallback(
+    (itemId) => {
+      if (!activeProfile || itemId == null) return false;
+      const favs = Array.isArray(activeProfile.favorites) ? activeProfile.favorites : [];
+      return favs.some((f) => f.id === itemId);
     },
     [activeProfile]
   );
@@ -348,12 +427,19 @@ export const UserProvider = ({ children }) => {
               : item.first_air_date && !item.release_date
                 ? 'tv'
                 : 'movie';
+          const genreIds = Array.isArray(item.genre_ids)
+            ? item.genre_ids
+            : Array.isArray(item.genres)
+              ? item.genres.map((g) => g.id).filter(Boolean)
+              : [];
           newRatings[key] = {
             id: item.id,
             media_type: mediaType,
             title: item.title || item.name || 'Untitled',
             poster_path: item.poster_path || null,
             backdrop_path: item.backdrop_path || null,
+            genre_ids: genreIds,
+            ...(item.original_language ? { original_language: item.original_language } : {}),
             vote_average: item.vote_average ?? null,
             rating: Math.round(numericRating),
             timestamp: Date.now(),
@@ -397,6 +483,9 @@ export const UserProvider = ({ children }) => {
           const normalized = {
             ...p,
             watchlist: Array.isArray(p.watchlist) ? p.watchlist : [],
+            ...(Array.isArray(p.favorites)
+              ? { favorites: p.favorites.filter((f) => f && f.id) }
+              : {}),
             history: p.history && typeof p.history === 'object' ? p.history : {},
             ratings: p.ratings && typeof p.ratings === 'object' ? p.ratings : {},
           };
@@ -419,17 +508,53 @@ export const UserProvider = ({ children }) => {
     [updateState]
   );
 
+  const setWatchRegion = useCallback(
+    (regionCode) => {
+      if (!WATCH_REGIONS.some((r) => r.code === regionCode)) return;
+      setStoredWatchRegion(regionCode);
+      updateState((prev) => {
+        const currentProfile =
+          prev.data.profiles.find((p) => p.id === prev.activeProfileId) || prev.data.profiles[0];
+        if (!currentProfile) return prev;
+        return {
+          ...prev,
+          data: {
+            ...prev.data,
+            profiles: prev.data.profiles.map((p) =>
+              p.id === currentProfile.id ? { ...p, region: regionCode } : p
+            ),
+          },
+        };
+      });
+    },
+    [updateState]
+  );
+
+  const setOttOnly = useCallback((nextValue) => {
+    setOttOnlyState((prev) => {
+      const resolved = typeof nextValue === 'function' ? nextValue(prev) : Boolean(nextValue);
+      setStoredOttOnlyMode(resolved);
+      return resolved;
+    });
+  }, []);
+
   return (
     <UserContext.Provider
       value={{
         data,
         activeProfile,
+        watchRegion,
+        setWatchRegion,
+        ottOnly,
+        setOttOnly,
         setActiveProfileId,
         createProfile,
         renameProfile,
         deleteProfile,
         toggleWatchlist,
         isInWatchlist,
+        toggleFavorite,
+        isFavorite,
         markWatched,
         removeFromHistory,
         clearHistory,
