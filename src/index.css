@@ -5663,12 +5663,13 @@ a {
 }
 
 .immersive-player-hud.hidden {
-  opacity: 0;
-  transform: translateY(-8px);
-  pointer-events: none;
+  opacity: 0.72;
+  transform: translateY(0);
+  pointer-events: auto;
 }
 
-.immersive-player-hud.visible {
+.immersive-player-hud.visible,
+.immersive-player-hud:hover {
   opacity: 1;
   transform: translateY(0);
   pointer-events: auto;
@@ -5995,4 +5996,44 @@ a {
   height: 100%;
   background: var(--primary);
   transition: width 0.3s ease;
+}
+
+.immersive-slow-toast {
+  position: absolute;
+  bottom: 1.5rem;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 28;
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.55rem 0.9rem;
+  border-radius: 999px;
+  background: rgba(15, 20, 34, 0.92);
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.75);
+  color: #f8fafc;
+  font-size: 0.82rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.immersive-slow-btn {
+  padding: 0.3rem 0.75rem;
+  font-size: 0.76rem;
+  border-radius: 999px;
+}
+
+.immersive-slow-dismiss {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+}
+
+.immersive-slow-dismiss:hover {
+  color: #ffffff;
 }

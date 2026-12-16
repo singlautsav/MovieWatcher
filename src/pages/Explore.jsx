@@ -1,4 +1,5 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { Link, useParams } from 'react-router-dom';
 import {
   discoverContent,
@@ -114,6 +115,15 @@ const Explore = () => {
   const [isSearchMode, setIsSearchMode] = useState(false);
 
   const [showFilters, setShowFilters] = useState(false);
+
+  useEffect(() => {
+    if (!showFilters) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setShowFilters(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showFilters]);
   const sentinelRef = useRef(null);
   const loadingRef = useRef(false);
   const requestIdRef = useRef(0);
@@ -517,29 +527,31 @@ const Explore = () => {
         )}
 
         {/* Mobile bottom sheet */}
-        {isMobile && (
-          <>
-            <div
-              className={`bottom-sheet-overlay ${showFilters ? 'active' : ''}`}
-              onClick={() => setShowFilters(false)}
-            />
-            <div className={`bottom-sheet ${showFilters ? 'open' : ''}`}>
-              <div className="bottom-sheet-handle" />
-              <div className="bottom-sheet-header">
-                <h3>Filters</h3>
-                <button
-                  type="button"
-                  aria-label="Close filters"
-                  onClick={() => setShowFilters(false)}
-                  style={{ background: 'none', border: 'none', color: 'white', cursor: 'pointer' }}
-                >
-                  <X size={22} />
-                </button>
+        {isMobile &&
+          createPortal(
+            <>
+              <div
+                className={`bottom-sheet-overlay ${showFilters ? 'active' : ''}`}
+                onClick={() => setShowFilters(false)}
+              />
+              <div className={`bottom-sheet ${showFilters ? 'open' : ''}`}>
+                <div className="bottom-sheet-handle" />
+                <div className="bottom-sheet-header">
+                  <h3>Filters</h3>
+                  <button
+                    type="button"
+                    aria-label="Close filters"
+                    onClick={() => setShowFilters(false)}
+                    style={{ background: 'none', border: 'none', color: 'white', cursor: 'pointer' }}
+                  >
+                    <X size={22} />
+                  </button>
+                </div>
+                <div className="bottom-sheet-content">{filterContent}</div>
               </div>
-              <div className="bottom-sheet-content">{filterContent}</div>
-            </div>
-          </>
-        )}
+            </>,
+            document.body
+          )}
 
         <div className="explore-content">
           {isSearchMode && (

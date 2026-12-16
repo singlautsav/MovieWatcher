@@ -53,7 +53,13 @@ const Library = () => {
   const historyList = useMemo(() => {
     if (!activeProfile?.history) return [];
     return Object.values(activeProfile.history)
-      .filter((item) => item && item.id)
+      .filter(
+        (item) =>
+          item &&
+          item.id &&
+          !item.completed &&
+          !(item.media_type === 'movie' && item.watchProgress >= 0.9)
+      )
       .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
   }, [activeProfile]);
 

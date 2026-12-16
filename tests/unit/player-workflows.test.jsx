@@ -516,10 +516,26 @@ describe('Player workflows', () => {
       fireEvent.click(exitBtn);
       expect(screen.queryByRole('button', { name: 'Exit fullscreen to details' })).not.toBeInTheDocument();
 
-      // Re-enter fullscreen via "f" shortcut
+      // Re-enter fullscreen via "f" shortcut, then simulate browser Escape exiting native fullscreen
+      Object.defineProperty(document, 'fullscreenElement', {
+        configurable: true,
+        get: () => document.documentElement,
+      });
       fireEvent.keyDown(window, { key: 'f' });
+      fireEvent(document, new Event('fullscreenchange'));
       expect(await screen.findByRole('button', { name: 'Exit fullscreen to details' })).toBeInTheDocument();
+
+      Object.defineProperty(document, 'fullscreenElement', {
+        configurable: true,
+        get: () => null,
+      });
+      fireEvent(document, new Event('fullscreenchange'));
+      expect(screen.queryByRole('button', { name: 'Exit fullscreen to details' })).not.toBeInTheDocument();
     } finally {
+      Object.defineProperty(document, 'fullscreenElement', {
+        configurable: true,
+        get: () => null,
+      });
       document.documentElement.requestFullscreen = originalRequestFullscreen;
     }
   });

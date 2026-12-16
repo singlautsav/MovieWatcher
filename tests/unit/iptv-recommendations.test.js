@@ -219,7 +219,7 @@ describe('recommendations service', () => {
           id: 550,
           title: 'Fight Club',
           media_type: 'movie',
-          genre_ids: [878], // Sci-Fi (878 -> TV 10765)
+          genre_ids: [878, 28], // Sci-Fi & Action (878 -> TV 10765, 28 -> TV 10759)
           original_language: 'ko',
           vote_average: 8.4,
           watchProgress: 0.65,

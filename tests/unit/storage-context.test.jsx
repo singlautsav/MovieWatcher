@@ -394,5 +394,21 @@ describe('UserProvider and useUser', () => {
       );
     });
     expect(latestCtx.getWatchedProgress(550).watchProgress).toBe(0.3);
+
+    // Reaching >= 90% marks movie completed so Continue Watching can graduate it
+    act(() => {
+      latestCtx.updateWatchProgress(550, { currentTime: 5500, duration: 6000 });
+    });
+    expect(latestCtx.getWatchedProgress(550).completed).toBe(true);
+
+    // Dismissing a recommendation stores it cleanly
+    act(() => {
+      latestCtx.dismissRecommendation({ id: 999, media_type: 'movie', genre_ids: [27] });
+    });
+    expect(latestCtx.activeProfile.dismissed['999']).toMatchObject({
+      id: 999,
+      media_type: 'movie',
+      genre_ids: [27],
+    });
   });
 });

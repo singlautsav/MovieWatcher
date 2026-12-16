@@ -63,7 +63,7 @@ const TrailerModal = ({ isOpen, onClose, title, videoKey }) => {
             <iframe
               src={`https://www.youtube-nocookie.com/embed/${videoKey}?autoplay=1&rel=0&modestbranding=1`}
               title={`${title || 'Title'} Official Trailer`}
-              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+              allow="accelerometer; autoplay; fullscreen; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
               allowFullScreen
               className="trailer-iframe"
             />

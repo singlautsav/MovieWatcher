@@ -412,11 +412,14 @@ export const UserProvider = ({ children }) => {
           1,
           Math.max(current.watchProgress || 0, timeRatio, seriesEpRatio)
         );
+        const completed =
+          current.media_type === 'movie' ? nextProgress >= 0.9 : Boolean(current.completed);
 
         if (
           nextWatchedSec === prevWatchedSec &&
           nextProgress === (current.watchProgress || 0) &&
-          effectiveDuration === current.durationSeconds
+          effectiveDuration === current.durationSeconds &&
+          completed === Boolean(current.completed)
         ) {
           return prev;
         }
@@ -426,6 +429,7 @@ export const UserProvider = ({ children }) => {
           watchedSeconds: nextWatchedSec,
           durationSeconds: effectiveDuration,
           watchProgress: Number(nextProgress.toFixed(4)),
+          ...(completed ? { completed: true } : {}),
           ...(effectiveTotalEps ? { totalEpisodes: effectiveTotalEps } : {}),
         };
 
@@ -443,6 +447,49 @@ export const UserProvider = ({ children }) => {
                     },
                   }
                 : p
+            ),
+          },
+        };
+      });
+    },
+    [updateState]
+  );
+
+  const dismissRecommendation = useCallback(
+    (item) => {
+      if (!item?.id) return;
+      updateState((prev) => {
+        const currentProfile =
+          prev.data.profiles.find((p) => p.id === prev.activeProfileId) || prev.data.profiles[0];
+        if (!currentProfile) return prev;
+
+        const key = `${item.id}`;
+        const prevDismissed =
+          currentProfile.dismissed && typeof currentProfile.dismissed === 'object'
+            ? currentProfile.dismissed
+            : {};
+        const genreIds = Array.isArray(item.genre_ids)
+          ? item.genre_ids
+          : Array.isArray(item.genres)
+            ? item.genres.map((g) => g.id).filter(Boolean)
+            : [];
+
+        const nextDismissed = {
+          ...prevDismissed,
+          [key]: {
+            id: item.id,
+            media_type: item.media_type || (item.first_air_date && !item.release_date ? 'tv' : 'movie'),
+            genre_ids: genreIds,
+            timestamp: Date.now(),
+          },
+        };
+
+        return {
+          ...prev,
+          data: {
+            ...prev.data,
+            profiles: prev.data.profiles.map((p) =>
+              p.id === currentProfile.id ? { ...p, dismissed: nextDismissed } : p
             ),
           },
         };
@@ -651,6 +698,7 @@ export const UserProvider = ({ children }) => {
         isFavorite,
         markWatched,
         updateWatchProgress,
+        dismissRecommendation,
         removeFromHistory,
         clearHistory,
         getWatchedProgress,

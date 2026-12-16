@@ -812,5 +812,23 @@ describe('Best Favorites & Rating-driven recommendations', () => {
     expect(getUserTasteSummary(qualifiedProfile).signalCount).toBe(1);
     const recs = await generateRecommendations(qualifiedProfile);
     expect(recs.movies.map((m) => m.id)).toContain(680);
+
+    // Watchlist alone does NOT drive taste signals, and dismissed items are excluded
+    const watchlistOnlyProfile = {
+      id: 'wl-only',
+      watchlist: [{ id: 155, title: 'The Dark Knight', media_type: 'movie', genre_ids: [28] }],
+      favorites: [],
+      ratings: {},
+      history: {},
+    };
+    expect(getUserTasteSummary(watchlistOnlyProfile).signalCount).toBe(0);
+    expect(await generateRecommendations(watchlistOnlyProfile)).toEqual({ movies: [], tv: [] });
+
+    const dismissedProfile = {
+      ...qualifiedProfile,
+      dismissed: { 680: { id: 680, media_type: 'movie', genre_ids: [53, 80] } },
+    };
+    const recsAfterDismiss = await generateRecommendations(dismissedProfile);
+    expect(recsAfterDismiss.movies.map((m) => m.id)).not.toContain(680);
   });
 });

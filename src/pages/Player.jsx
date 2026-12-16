@@ -40,7 +40,11 @@ import {
   analyzeAvailability,
   isFutureDate,
 } from '../services/availability';
-import { exitAppFullscreen, requestAppFullscreen } from '../utils/fullscreen';
+import {
+  exitAppFullscreen,
+  getFullscreenElement,
+  requestAppFullscreen,
+} from '../utils/fullscreen';
 
 const parsePositiveInt = (value) => {
   if (value == null || value === '') return null;
@@ -130,19 +134,25 @@ const Player = () => {
   const [shareModalOpen, setShareModalOpen] = useState(false);
   const [theaterMode, setTheaterMode] = useState(false);
   const [isImmersive, setIsImmersive] = useState(startFullscreenRequested);
-  const [isNativeFullscreen, setIsNativeFullscreen] = useState(false);
+  const [isNativeFullscreen, setIsNativeFullscreen] = useState(() =>
+    Boolean(getFullscreenElement())
+  );
   const [hudVisible, setHudVisible] = useState(true);
   const [episodeDrawerOpen, setEpisodeDrawerOpen] = useState(false);
   const [drawerSeason, setDrawerSeason] = useState(1);
   const [drawerSeasonData, setDrawerSeasonData] = useState(null);
   const [drawerSeasonLoading, setDrawerSeasonLoading] = useState(false);
   const hudTimerRef = useRef(null);
-  const wasNativeFullscreenRef = useRef(false);
+  const wasNativeFullscreenRef = useRef(Boolean(getFullscreenElement()));
   const [isMiniPlayer, setIsMiniPlayer] = useState(false);
   const [miniDismissed, setMiniDismissed] = useState(false);
   const videoContainerRef = useRef(null);
   const isMiniPlayerRef = useRef(false);
   const miniDismissedRef = useRef(false);
+  const isImmersiveRef = useRef(isImmersive);
+  isImmersiveRef.current = isImmersive;
+  const theaterModeRef = useRef(theaterMode);
+  theaterModeRef.current = theaterMode;
 
   const searchParamsRef = useRef(searchParams);
   searchParamsRef.current = searchParams;
@@ -202,6 +212,10 @@ const Player = () => {
     const handleScroll = () => {
       if (!ticking) {
         window.requestAnimationFrame(() => {
+          if (isImmersiveRef.current || theaterModeRef.current) {
+            ticking = false;
+            return;
+          }
           const scrollY = window.scrollY || window.pageYOffset;
           if (scrollY > 480) {
             if (!isMiniPlayerRef.current && !miniDismissedRef.current) {
@@ -311,10 +325,10 @@ const Player = () => {
     };
   }, [isImmersive, revealHudTemporarily]);
 
-  // Sync native browser Fullscreen API state with immersive cinema overlay
+  // Sync native browser Fullscreen API state with immersive cinema overlay (Chrome + Safari)
   useEffect(() => {
-    const handleFullscreenChange = () => {
-      const active = Boolean(document.fullscreenElement);
+    const syncNativeState = () => {
+      const active = Boolean(getFullscreenElement());
       setIsNativeFullscreen(active);
       if (active) {
         wasNativeFullscreenRef.current = true;
@@ -323,8 +337,14 @@ const Player = () => {
         setIsImmersive(false);
       }
     };
-    document.addEventListener('fullscreenchange', handleFullscreenChange);
-    return () => document.removeEventListener('fullscreenchange', handleFullscreenChange);
+    syncNativeState();
+    document.addEventListener('fullscreenchange', syncNativeState);
+    document.addEventListener('webkitfullscreenchange', syncNativeState);
+    return () => {
+      document.removeEventListener('fullscreenchange', syncNativeState);
+      document.removeEventListener('webkitfullscreenchange', syncNativeState);
+      exitAppFullscreen();
+    };
   }, []);
 
   // Cross-title state isolation, synchronous TV episode resolution & details fetch
@@ -913,7 +933,7 @@ const Player = () => {
   if (!details || String(details.id) !== String(id)) {
     return (
       <div
-        className={`player-page page-enter ${isImmersive ? 'immersive-loading' : ''}`}
+        className={`player-page ${isImmersive ? 'immersive-loading' : 'page-enter'}`}
         style={{
           display: 'flex',
           flexDirection: 'column',
@@ -1048,7 +1068,7 @@ const Player = () => {
   const iframeKey = `${mediaType}-${id}-${activeSeasonParam ?? 'm'}-${activeEpisodeParam ?? 'm'}-${currentProvider?.id || currentProvider?.name || 'default'}`;
 
   return (
-    <div className={`player-page page-enter ${theaterMode ? 'theater-active' : ''}`}>
+    <div className={`player-page ${isImmersive ? 'immersive-page' : 'page-enter'} ${theaterMode ? 'theater-active' : ''}`}>
       {theaterMode && (
         <div
           className="theater-backdrop"
@@ -1634,6 +1654,29 @@ const Player = () => {
                 )}
               </div>
             </aside>
+          )}
+
+          {isImmersive && showSlowHelper && !iframeLoaded && workingProviders.length > 1 && (
+            <div className="immersive-slow-toast glass-panel" role="status">
+              <AlertCircle size={15} color="#fbbf24" />
+              <span>Buffering or taking a while?</span>
+              <button
+                type="button"
+                className="btn immersive-slow-btn"
+                onClick={handleNextServer}
+              >
+                <RefreshCw size={13} />
+                <span>Next Server</span>
+              </button>
+              <button
+                type="button"
+                className="immersive-slow-dismiss"
+                onClick={() => setShowSlowHelper(false)}
+                aria-label="Dismiss fullscreen slow server notice"
+              >
+                <X size={14} />
+              </button>
+            </div>
           )}
 
           {isMiniPlayer && !isImmersive && (

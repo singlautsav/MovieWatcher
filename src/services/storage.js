@@ -24,6 +24,9 @@ const normalizeProfile = (profile, index = 0) => ({
   ...(Array.isArray(profile?.favorites)
     ? { favorites: profile.favorites.filter((f) => f && f.id) }
     : {}),
+  ...(profile?.dismissed && typeof profile.dismissed === 'object' && !Array.isArray(profile.dismissed)
+    ? { dismissed: profile.dismissed }
+    : {}),
   history:
     profile?.history && typeof profile.history === 'object' && !Array.isArray(profile.history)
       ? profile.history

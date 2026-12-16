@@ -53,7 +53,13 @@ const filterRowPayload = async (data, { fallbackType, region }) => {
 
 const Home = () => {
   const location = useLocation();
-  const { activeProfile, removeFromHistory, toggleWatchlist, watchRegion } = useUser();
+  const {
+    activeProfile,
+    removeFromHistory,
+    toggleWatchlist,
+    dismissRecommendation,
+    watchRegion,
+  } = useUser();
 
   const [recommendations, setRecommendations] = useState({ movies: [], tv: [] });
   const [starterPicks, setStarterPicks] = useState([]);
@@ -63,9 +69,15 @@ const Home = () => {
 
   const historyList = useMemo(() => {
     if (!activeProfile?.history) return [];
-    return Object.values(activeProfile.history).sort(
-      (a, b) => (b.timestamp || 0) - (a.timestamp || 0)
-    );
+    return Object.values(activeProfile.history)
+      .filter(
+        (item) =>
+          item &&
+          item.id &&
+          !item.completed &&
+          !(item.media_type === 'movie' && item.watchProgress >= 0.9)
+      )
+      .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
   }, [activeProfile]);
 
   let mode = 'all';
@@ -195,6 +207,11 @@ const Home = () => {
     [toggleWatchlist]
   );
 
+  const handleDismissRecommendation = useCallback(
+    (item) => dismissRecommendation(item),
+    [dismissRecommendation]
+  );
+
   const showTMDBError =
     !credentialsPresent || (fetchStats.error > 0 && fetchStats.success === 0);
 
@@ -277,10 +294,20 @@ const Home = () => {
 
         {/* Personalized Recommendations (or Cold-Start Watchable Picks) */}
         {(mode === 'all' || mode === 'movie') && recommendations.movies.length > 0 && (
-          <Row title="Movies You'd Love" dataList={recommendations.movies} type="movie" />
+          <Row
+            title="Movies You'd Love"
+            dataList={recommendations.movies}
+            type="movie"
+            onRemove={handleDismissRecommendation}
+          />
         )}
         {(mode === 'all' || mode === 'tv') && recommendations.tv.length > 0 && (
-          <Row title="TV Shows You'll Love" dataList={recommendations.tv} type="tv" />
+          <Row
+            title="TV Shows You'll Love"
+            dataList={recommendations.tv}
+            type="tv"
+            onRemove={handleDismissRecommendation}
+          />
         )}
         {recommendations.movies.length === 0 &&
           recommendations.tv.length === 0 &&

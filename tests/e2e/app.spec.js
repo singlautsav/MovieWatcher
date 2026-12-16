@@ -243,7 +243,7 @@ const setupMockNetwork = async (page, state = { failTmdb: false }) => {
         });
         return;
       }
-      if (path.startsWith('/discover/tv') || path.includes('/trending/tv')) {
+      if (path.startsWith('/discover/tv') || path.includes('/trending/tv') || path === '/tv/top_rated') {
         await route.fulfill({
           status: 200,
           contentType: 'application/json',
@@ -446,7 +446,8 @@ test.describe('MovieWatcher End-to-End', () => {
 
   test('Live TV search/category/favorite toggle and Profiles creation/switching work cleanly', async ({
     page,
-  }) => {
+  }, testInfo) => {
+    const isMobile = testInfo.project.name === 'mobile';
     await page.goto('/live');
     await expect(page.getByText('NDTV India')).toBeVisible();
     await assertNoHorizontalOverflow(page);
@@ -483,7 +484,50 @@ test.describe('MovieWatcher End-to-End', () => {
     await switchCinema.click();
 
     await expect(page).toHaveURL(/\/$/);
-    await expect(page.getByLabel(/Active profile: Cinema/i).first()).toBeVisible();
+    const activeProfileBtn = isMobile
+      ? page.getByLabel(/Active profile: Cinema/i).last()
+      : page.getByLabel(/Active profile: Cinema/i).first();
+    await expect(activeProfileBtn).toBeVisible();
+  });
+
+  test('Best Favorites picker, top-bar Region menu, and 1-click fullscreen + TV Episodes drawer work end-to-end', async ({
+    page,
+  }, testInfo) => {
+    const isMobile = testInfo.project.name === 'mobile';
+    await page.goto('/');
+    const profileBtn = isMobile
+      ? page.getByLabel(/Active profile: Personal/i).last()
+      : page.getByLabel(/Active profile: Personal/i).first();
+    await profileBtn.click();
+
+    const regionSelect = page.getByLabel('Profile OTT region');
+    await expect(regionSelect).toBeVisible();
+    await regionSelect.selectOption('IN');
+    await expect(regionSelect).toHaveValue('IN');
+
+    await page.getByRole('link', { name: /Best Favorites & Taste/i }).click();
+    await expect(page).toHaveURL(/\/favorites$/);
+    await expect(page.getByRole('heading', { name: /Best Favorites & Taste/i })).toBeVisible();
+
+    await page.getByRole('button', { name: 'Add Fight Club to Favorites' }).first().click();
+    await page.getByRole('button', { name: 'Rate Fight Club 5 out of 5 stars' }).first().click();
+    await expect(page.getByRole('heading', { name: /Your Best Favorites \(1\)/i })).toBeVisible();
+
+    // 1-click launch from MovieCard enters immersive fullscreen, and TV drawer switches episodes
+    await page.goto('/search');
+    const searchInput = page.getByLabel('Search movies, TV shows, actors');
+    await searchInput.fill('Game of Thrones');
+    const tvCard = page.getByRole('link', { name: /Game of Thrones/i }).first();
+    await expect(tvCard).toBeVisible();
+    await tvCard.click();
+
+    await expect(page.getByRole('button', { name: 'Exit fullscreen to details' })).toBeVisible();
+    await page.getByRole('button', { name: 'Toggle episodes picker' }).click();
+    const drawer = page.getByRole('complementary', { name: 'Fullscreen episode selector' });
+    await expect(drawer).toBeVisible();
+    await drawer.getByRole('button', { name: /S1 E2/i }).click();
+    await expect(page).toHaveURL(/\/play\/tv\/1399\?s=1&e=2$/);
+    await expect(page.getByRole('button', { name: 'Exit fullscreen to details' })).toBeVisible();
   });
 
   test('shows TMDB error Retry UI on catalog failure and recovers on Retry', async ({ page }) => {

@@ -1,5 +1,4 @@
 import { useEffect, useState, useRef, useMemo, useCallback } from 'react';
-import Hls from 'hls.js';
 import { getIndianChannels } from '../services/iptv';
 import { loadFavoriteChannels, saveFavoriteChannels } from '../services/storage';
 import { Radio, RefreshCw, Search, Tv, AlertCircle, Star, X } from 'lucide-react';
@@ -146,69 +145,81 @@ const LiveTV = () => {
       setStreamStatus('playing');
     };
 
-    if (Hls.isSupported()) {
-      const hls = new Hls({
-        enableWorker: true,
-        manifestLoadingTimeOut: 8000,
-        levelLoadingTimeOut: 8000,
-      });
-      hlsRef.current = hls;
-      hls.loadSource(currentUrl);
-      hls.attachMedia(videoEl);
+    let cancelled = false;
+    let hlsInstance = null;
 
-      hls.on(Hls.Events.MANIFEST_PARSED, () => {
+    if (videoEl.canPlayType('application/vnd.apple.mpegurl')) {
+      videoEl.src = currentUrl;
+      const onMeta = () => {
         markPlaying();
         videoEl.play().catch(() => {});
-      });
+      };
+      const onNativeErr = () => {
+        clearTimeout(stallTimer);
+        advanceOrError();
+      };
+      videoEl.addEventListener('loadedmetadata', onMeta);
+      videoEl.addEventListener('error', onNativeErr);
 
-      hls.on(Hls.Events.ERROR, (_event, data) => {
-        if (data.fatal) {
+      return () => {
+        cancelled = true;
+        settled = true;
+        clearTimeout(stallTimer);
+        videoEl.removeEventListener('loadedmetadata', onMeta);
+        videoEl.removeEventListener('error', onNativeErr);
+        videoEl.pause();
+        videoEl.removeAttribute('src');
+        videoEl.load();
+      };
+    }
+
+    import('hls.js')
+      .then(({ default: Hls }) => {
+        if (cancelled || settled) return;
+        if (Hls.isSupported()) {
+          const hls = new Hls({
+            enableWorker: true,
+            manifestLoadingTimeOut: 8000,
+            levelLoadingTimeOut: 8000,
+          });
+          hlsInstance = hls;
+          hlsRef.current = hls;
+          hls.loadSource(currentUrl);
+          hls.attachMedia(videoEl);
+
+          hls.on(Hls.Events.MANIFEST_PARSED, () => {
+            markPlaying();
+            videoEl.play().catch(() => {});
+          });
+
+          hls.on(Hls.Events.ERROR, (_event, data) => {
+            if (data.fatal) {
+              clearTimeout(stallTimer);
+              hls.destroy();
+              if (hlsRef.current === hls) hlsRef.current = null;
+              advanceOrError();
+            }
+          });
+        } else {
           clearTimeout(stallTimer);
-          hls.destroy();
-          if (hlsRef.current === hls) hlsRef.current = null;
+          advanceOrError();
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          clearTimeout(stallTimer);
           advanceOrError();
         }
       });
 
-      return () => {
-        settled = true;
-        clearTimeout(stallTimer);
-        hls.destroy();
-        if (hlsRef.current === hls) hlsRef.current = null;
-        videoEl.pause();
-        videoEl.removeAttribute('src');
-        videoEl.load();
-      };
-    }
-
-    if (videoEl.canPlayType('application/vnd.apple.mpegurl')) {
-      videoEl.src = currentUrl;
-      const onLoaded = () => {
-        markPlaying();
-        videoEl.play().catch(() => {});
-      };
-      const onError = () => {
-        clearTimeout(stallTimer);
-        advanceOrError();
-      };
-      videoEl.addEventListener('loadedmetadata', onLoaded);
-      videoEl.addEventListener('error', onError);
-      return () => {
-        settled = true;
-        clearTimeout(stallTimer);
-        videoEl.removeEventListener('loadedmetadata', onLoaded);
-        videoEl.removeEventListener('error', onError);
-        videoEl.pause();
-        videoEl.removeAttribute('src');
-        videoEl.load();
-      };
-    }
-
-    clearTimeout(stallTimer);
-    setStreamStatus('error');
     return () => {
+      cancelled = true;
       settled = true;
       clearTimeout(stallTimer);
+      if (hlsInstance) {
+        hlsInstance.destroy();
+        if (hlsRef.current === hlsInstance) hlsRef.current = null;
+      }
       videoEl.pause();
       videoEl.removeAttribute('src');
       videoEl.load();

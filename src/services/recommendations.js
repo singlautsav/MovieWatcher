@@ -156,11 +156,6 @@ const computeHistoryWeight = (item, now) => {
   return recency * qualityBoost * engagementBoost;
 };
 
-const computeWatchlistWeight = (item) => {
-  const qualityBoost = item.vote_average >= 7.5 ? 1.2 : 1.0;
-  return 1.65 * qualityBoost;
-};
-
 export const MIN_WATCH_PROGRESS_FOR_REC = 0.3;
 
 export const isHistoryItemQualified = (item) => {
@@ -211,6 +206,11 @@ const extractProfileSignals = (profile, now = Date.now()) => {
   const favoriteItems = Array.isArray(profile?.favorites)
     ? profile.favorites.filter((item) => item && item.id)
     : [];
+  const dismissedMap =
+    profile?.dismissed && typeof profile.dismissed === 'object' && !Array.isArray(profile.dismissed)
+      ? profile.dismissed
+      : {};
+  const dismissedItems = Object.values(dismissedMap).filter((item) => item && item.id);
   const ratingsMap =
     profile?.ratings && typeof profile.ratings === 'object' && !Array.isArray(profile.ratings)
       ? profile.ratings
@@ -223,7 +223,7 @@ const extractProfileSignals = (profile, now = Date.now()) => {
   const upsert = (
     item,
     deltaWeight,
-    { fromRating = 0, isWatchlist = false, isFavorite = false } = {}
+    { fromRating = 0, isFavorite = false, isDismissed = false } = {}
   ) => {
     const key = String(item.id);
     const existing = combinedById.get(key);
@@ -233,8 +233,8 @@ const extractProfileSignals = (profile, now = Date.now()) => {
         positiveWeight: Math.max(0, deltaWeight),
         negativeWeight: deltaWeight < 0 ? Math.abs(deltaWeight) : 0,
         userRating: fromRating,
-        isWatchlist,
         isFavorite,
+        isDismissed,
       });
       return;
     }
@@ -254,8 +254,8 @@ const extractProfileSignals = (profile, now = Date.now()) => {
       existing.negativeWeight += Math.abs(deltaWeight);
     }
     if (fromRating > 0) existing.userRating = fromRating;
-    if (isWatchlist) existing.isWatchlist = true;
     if (isFavorite) existing.isFavorite = true;
+    if (isDismissed) existing.isDismissed = true;
   };
 
   for (const item of historyItems) {
@@ -264,12 +264,12 @@ const extractProfileSignals = (profile, now = Date.now()) => {
     }
   }
 
-  for (const item of watchlistItems) {
-    upsert(item, computeWatchlistWeight(item), { isWatchlist: true });
-  }
-
   for (const item of favoriteItems) {
     upsert(item, computeFavoriteWeight(item), { isFavorite: true });
+  }
+
+  for (const item of dismissedItems) {
+    upsert(item, -0.8, { isDismissed: true });
   }
 
   for (const [key, rawRating] of Object.entries(ratingsMap)) {
@@ -299,13 +299,19 @@ const extractProfileSignals = (profile, now = Date.now()) => {
 
   const entries = [...combinedById.values()];
   const existingIds = new Set(
-    [...entries.map((e) => e.item.id), ...historyItems.map((h) => h.id)].filter(Boolean)
+    [
+      ...entries.map((e) => e.item.id),
+      ...historyItems.map((h) => h.id),
+      ...watchlistItems.map((w) => w.id),
+      ...dismissedItems.map((d) => d.id),
+    ].filter(Boolean)
   );
 
   return {
     historyItems,
     watchlistItems,
     favoriteItems,
+    dismissedItems,
     ratingsMap,
     entries,
     existingIds,
@@ -322,12 +328,12 @@ const buildTypeProfile = (entries, targetType) => {
   let lovedCount = 0;
 
   for (const entry of entries) {
-    const { item, positiveWeight, negativeWeight, userRating, isFavorite } = entry;
+    const { item, positiveWeight, negativeWeight, userRating, isFavorite, isDismissed } = entry;
     const srcType = getItemType(item);
     const isSameType = srcType === targetType;
     const typeMultiplier = isSameType ? 1.0 : 0.45;
     const genres = getGenreIds(item);
-    const isDisliked = userRating > 0 && userRating <= 2;
+    const isDisliked = isDismissed || (userRating > 0 && userRating <= 2);
 
     if (userRating >= 4 || isFavorite) lovedCount += 1;
 
@@ -888,11 +894,15 @@ const getCacheKey = (profile, signals, { ottOnly, region }) => {
     .map((f) => f.id)
     .sort()
     .join(',');
+  const dismissedKey = signals.dismissedItems
+    .map((d) => d.id)
+    .sort()
+    .join(',');
   const ratingKey = Object.entries(signals.ratingsMap)
     .map(([id, val]) => `${id}:${getRatingValue(val)}`)
     .sort()
     .join(',');
-  return `${profile.id || 'default'}|${region}|${ottOnly ? 'ott' : 'all'}|${histKey}|${watchKey}|${favKey}|${ratingKey}`;
+  return `${profile.id || 'default'}|${region}|${ottOnly ? 'ott' : 'all'}|${histKey}|${watchKey}|${favKey}|${dismissedKey}|${ratingKey}`;
 };
 
 export const clearRecommendationCache = () => {
