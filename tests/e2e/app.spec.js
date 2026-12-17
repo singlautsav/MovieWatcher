@@ -76,7 +76,18 @@ const MOVIE_550 = {
   external_ids: { imdb_id: 'tt0137523' },
   videos: { results: [{ site: 'YouTube', type: 'Trailer', key: 'qtRKdVHc-cE' }] },
   credits: { cast: [{ id: 819, name: 'Edward Norton', character: 'The Narrator', profile_path: '/en.jpg' }], crew: [] },
-  recommendations: { results: [] },
+  recommendations: {
+    results: [
+      {
+        id: 603,
+        title: 'The Matrix',
+        media_type: 'movie',
+        poster_path: '/matrix.jpg',
+        release_date: '1999-03-31',
+        vote_average: 8.7,
+      },
+    ],
+  },
   similar: { results: [] },
 };
 
@@ -87,9 +98,14 @@ const MOVIE_603 = {
   backdrop_path: '/matrix-bg.jpg',
   poster_path: '/matrix.jpg',
   release_date: '1999-03-31',
+  runtime: 136,
   vote_average: 8.7,
   overview: 'A computer hacker learns about the true nature of reality.',
   genres: [{ id: 28, name: 'Action' }],
+  videos: { results: [] },
+  credits: { cast: [], crew: [] },
+  recommendations: { results: [] },
+  similar: { results: [] },
 };
 
 const TV_1399 = {
@@ -185,6 +201,10 @@ const setupMockNetwork = async (page, state = { failTmdb: false }) => {
 
       if (path === '/movie/550') {
         await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(MOVIE_550) });
+        return;
+      }
+      if (path === '/movie/603') {
+        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(MOVIE_603) });
         return;
       }
       if (path === '/tv/1399') {
@@ -542,5 +562,124 @@ test.describe('MovieWatcher End-to-End', () => {
     await alert.getByRole('button', { name: 'Retry' }).click();
 
     await expect(page.getByRole('heading', { level: 1, name: 'Fight Club' })).toBeVisible();
+  });
+
+  test('Search fires single /search/multi request and clears ?q= on keyboard clear', async ({
+    page,
+  }) => {
+    let searchMultiCalls = 0;
+    page.on('request', (req) => {
+      if (req.url().includes('api.themoviedb.org/3/search/multi')) {
+        searchMultiCalls += 1;
+      }
+    });
+
+    await page.goto('/search');
+    const searchInput = page.getByLabel('Search movies, TV shows, actors');
+    await searchInput.fill('Matrix');
+    await expect(page.getByText('The Matrix').first()).toBeVisible();
+    await expect(page).toHaveURL(/\/search\?q=Matrix$/);
+
+    // Wait past a second 450ms debounce window to confirm no duplicate /search/multi request
+    await page.waitForTimeout(600);
+    expect(searchMultiCalls).toBe(1);
+
+    await searchInput.selectText();
+    await searchInput.press('Backspace');
+    await expect(page).toHaveURL(/\/search$/);
+    await expect(page.getByRole('heading', { name: '🔥 Trending Today' })).toBeVisible();
+  });
+
+  test('Explore mobile filter sheet uses inert/aria-hidden when closed, locks body on open, and closes on Escape', async ({
+    page,
+  }, testInfo) => {
+    test.skip(testInfo.project.name !== 'mobile', 'Mobile bottom-sheet regression');
+
+    await page.goto('/explore/movie');
+    await expect(page.getByRole('heading', { name: 'Explore Movies' })).toBeVisible();
+
+    const sheet = page.locator('.bottom-sheet');
+    await expect(sheet).toHaveAttribute('aria-hidden', 'true');
+    await expect(sheet).toHaveAttribute('inert', '');
+
+    await page.getByRole('button', { name: 'Filters', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Filters' });
+    await expect(dialog).toBeVisible();
+    await expect
+      .poll(() => page.evaluate(() => document.body.style.overflow))
+      .toBe('hidden');
+
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(sheet).toHaveAttribute('aria-hidden', 'true');
+    await expect(sheet).toHaveAttribute('inert', '');
+    await expect
+      .poll(() => page.evaluate(() => document.body.style.overflow))
+      .toBe('');
+  });
+
+  test('Player Escape closes TrailerModal without exiting Theater Mode and resets state across titles', async ({
+    page,
+  }, testInfo) => {
+    test.skip(testInfo.project.name !== 'desktop', 'Theater mode button is desktop-only');
+
+    await page.goto('/play/movie/550');
+    await expect(page.getByRole('heading', { name: 'Fight Club' })).toBeVisible();
+
+    const videoWrapper = page.locator('.video-container-wrapper');
+    await page.getByRole('button', { name: 'Trailer', exact: true }).click();
+    const trailerDialog = page.getByRole('dialog', { name: /Fight Club — Official Trailer/i });
+    await expect(trailerDialog).toBeVisible();
+
+    await page.keyboard.press('t');
+    await expect(videoWrapper).toHaveClass(/theater-player/);
+
+    await page.keyboard.press('Escape');
+    await expect(trailerDialog).toHaveCount(0);
+    await expect(videoWrapper).toHaveClass(/theater-player/);
+
+    await page.keyboard.press('Escape');
+    await expect(videoWrapper).not.toHaveClass(/theater-player/);
+
+    // Activate sticky mini-player via scroll, then navigate via More Like This -> resets cleanly
+    await page.evaluate(() => {
+      window.scrollTo(0, 700);
+      window.dispatchEvent(new Event('scroll'));
+    });
+    await expect(page.locator('.sticky-mini-player')).toBeVisible();
+
+    const nextCard = page
+      .locator('.recommendations-section')
+      .getByRole('link', { name: /The Matrix/i });
+    await nextCard.click();
+
+    await expect(page).toHaveURL(/\/play\/movie\/603$/);
+    await expect(page.getByRole('heading', { name: 'The Matrix' })).toBeVisible();
+    await expect(page.locator('.sticky-mini-player')).toHaveCount(0);
+    await expect(videoWrapper).toHaveClass(/immersive-fullscreen/);
+    await expect(videoWrapper).not.toHaveClass(/theater-player/);
+  });
+
+  test('Live TV retries a failed 1-URL channel stream cleanly without hanging', async ({ page }) => {
+    let streamRequests = 0;
+    page.on('request', (req) => {
+      if (req.url().includes('mock-hls.example.com/ndtv.m3u8')) {
+        streamRequests += 1;
+      }
+    });
+
+    await page.goto('/live');
+    const ndtvBtn = page.getByRole('button', { name: 'NDTV India', exact: true });
+    await expect(ndtvBtn).toBeVisible();
+    await ndtvBtn.click();
+
+    const retryBtn = page.getByRole('button', { name: 'Retry Stream' });
+    await expect(retryBtn).toBeVisible();
+    const requestsBeforeRetry = streamRequests;
+    expect(requestsBeforeRetry).toBeGreaterThanOrEqual(1);
+
+    await retryBtn.click();
+    await expect.poll(() => streamRequests).toBeGreaterThan(requestsBeforeRetry);
+    await expect(retryBtn).toBeVisible();
   });
 });

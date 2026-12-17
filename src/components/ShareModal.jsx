@@ -6,31 +6,36 @@ const ShareModal = ({ isOpen, onClose, title, currentUrl }) => {
   const [copied, setCopied] = useState(false);
   const closeBtnRef = useRef(null);
   const copyTimerRef = useRef(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   const shareUrl = currentUrl || (typeof window !== 'undefined' ? window.location.href : '');
 
   useEffect(() => {
     if (!isOpen) return;
 
     const previouslyFocused = document.activeElement;
+    const prevOverflow = document.body.style.overflow;
     const handleKeyDown = (e) => {
       if (e.key === 'Escape') {
+        e.preventDefault();
         e.stopPropagation();
-        onClose();
+        e.stopImmediatePropagation();
+        onCloseRef.current();
       }
     };
 
     document.body.style.overflow = 'hidden';
-    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('keydown', handleKeyDown, true);
     closeBtnRef.current?.focus();
 
     return () => {
-      document.body.style.overflow = '';
-      window.removeEventListener('keydown', handleKeyDown);
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', handleKeyDown, true);
       if (previouslyFocused && typeof previouslyFocused.focus === 'function') {
         previouslyFocused.focus();
       }
     };
-  }, [isOpen, onClose]);
+  }, [isOpen]);
 
   useEffect(() => {
     return () => {

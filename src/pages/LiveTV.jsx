@@ -14,30 +14,40 @@ const LiveTV = () => {
 
   const [activeChannel, setActiveChannel] = useState(null);
   const [streamIndex, setStreamIndex] = useState(0);
+  const [streamAttempt, setStreamAttempt] = useState(0);
   const [streamStatus, setStreamStatus] = useState('idle'); // 'idle' | 'loading' | 'playing' | 'error'
   const [loading, setLoading] = useState(true);
   const [fetchError, setFetchError] = useState(false);
 
   const videoRef = useRef(null);
   const hlsRef = useRef(null);
+  const mountedRef = useRef(true);
+  const loadRequestIdRef = useRef(0);
 
   const loadChannels = useCallback(async () => {
+    const requestId = ++loadRequestIdRef.current;
     setLoading(true);
     setFetchError(false);
     try {
       const data = await getIndianChannels();
+      if (!mountedRef.current || loadRequestIdRef.current !== requestId) return;
       setChannels(data);
     } catch {
+      if (!mountedRef.current || loadRequestIdRef.current !== requestId) return;
       setFetchError(true);
       setChannels([]);
     } finally {
-      setLoading(false);
+      if (mountedRef.current && loadRequestIdRef.current === requestId) {
+        setLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
+    mountedRef.current = true;
     loadChannels();
     return () => {
+      mountedRef.current = false;
       if (hlsRef.current) {
         hlsRef.current.destroy();
         hlsRef.current = null;
@@ -94,12 +104,14 @@ const LiveTV = () => {
     setActiveChannel(channel);
     setStreamIndex(0);
     setStreamStatus('loading');
+    setStreamAttempt((n) => n + 1);
   };
 
   const retryStream = () => {
     if (!activeChannel) return;
     setStreamIndex(0);
     setStreamStatus('loading');
+    setStreamAttempt((n) => n + 1);
   };
 
   // Attach HLS after <video> mounts whenever activeChannel or streamIndex changes
@@ -224,7 +236,7 @@ const LiveTV = () => {
       videoEl.removeAttribute('src');
       videoEl.load();
     };
-  }, [activeChannel, streamIndex]);
+  }, [activeChannel, streamIndex, streamAttempt]);
 
   if (loading) {
     return (
@@ -324,9 +336,10 @@ const LiveTV = () => {
                     <button
                       type="button"
                       className="player-tool-pill"
-                      onClick={() =>
-                        setStreamIndex((streamIndex + 1) % activeChannel.urls.length)
-                      }
+                      onClick={() => {
+                        setStreamIndex((streamIndex + 1) % activeChannel.urls.length);
+                        setStreamAttempt((n) => n + 1);
+                      }}
                     >
                       <RefreshCw size={13} />
                       <span>Switch Source</span>

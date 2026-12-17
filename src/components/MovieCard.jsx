@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { useUser } from '../context/userContext';
 import { Plus, Check, X, Film } from 'lucide-react';
@@ -21,6 +21,10 @@ const MovieCard = ({ item, type, isLargeRow, onRemove, showProgress }) => {
   const imagePath = isLargeRow ? item.poster_path : item.backdrop_path || item.poster_path;
   const imageUrl = imagePath ? `https://image.tmdb.org/t/p/w500${imagePath}` : null;
 
+  useEffect(() => {
+    setImgFailed(false);
+  }, [imageUrl]);
+
   const srcSet = imagePath
     ? `https://image.tmdb.org/t/p/w342${imagePath} 342w, https://image.tmdb.org/t/p/w500${imagePath} 500w, https://image.tmdb.org/t/p/w780${imagePath} 780w`
     : undefined;
@@ -32,7 +36,7 @@ const MovieCard = ({ item, type, isLargeRow, onRemove, showProgress }) => {
   const handleToggle = (e) => {
     e.preventDefault();
     e.stopPropagation();
-    toggleWatchlist(item);
+    toggleWatchlist({ ...item, media_type: item.media_type || mediaType });
   };
 
   const handleRemove = (e) => {

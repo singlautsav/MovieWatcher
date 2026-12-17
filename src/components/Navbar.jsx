@@ -89,17 +89,18 @@ const Navbar = () => {
 
   // Debounced search for live popover
   useEffect(() => {
-    if (!liveQuery.trim()) {
+    const trimmed = liveQuery.trim();
+    if (!trimmed) {
       setSuggestions([]);
       setLoadingSuggestions(false);
       return;
     }
 
     let cancelled = false;
+    setLoadingSuggestions(true);
     const timer = setTimeout(async () => {
-      setLoadingSuggestions(true);
       try {
-        const data = await searchContent(liveQuery.trim(), 1);
+        const data = await searchContent(trimmed, 1);
         if (!cancelled && data?.results) {
           const filtered = data.results
             .filter(
@@ -214,8 +215,15 @@ const Navbar = () => {
                 aria-label="Search movies and TV shows"
                 value={liveQuery}
                 onChange={(e) => {
-                  setLiveQuery(e.target.value);
+                  const nextVal = e.target.value;
+                  setLiveQuery(nextVal);
                   setSearchOpen(true);
+                  if (nextVal.trim()) {
+                    setLoadingSuggestions(true);
+                  } else {
+                    setSuggestions([]);
+                    setLoadingSuggestions(false);
+                  }
                 }}
                 onFocus={() => setSearchOpen(true)}
                 onKeyDown={(e) => {

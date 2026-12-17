@@ -102,6 +102,10 @@ const Search = () => {
   const loadingRef = useRef(false);
   const requestIdRef = useRef(0);
   const prevUrlQRef = useRef(initialQuery);
+  const searchParamsRef = useRef(searchParams);
+  const setSearchParamsRef = useRef(setSearchParams);
+  searchParamsRef.current = searchParams;
+  setSearchParamsRef.current = setSearchParams;
 
   // Load recent searches from localStorage
   useEffect(() => {
@@ -264,14 +268,17 @@ const Search = () => {
     setPage(1);
     setQuery('');
     prevUrlQRef.current = '';
-    setSearchParams({});
-    fetchChipResults(chipId, 1, false);
+    setSearchParamsRef.current({}, { replace: true });
   };
 
   // Debounced search when query is present; clean chip fetch when query is empty (StrictMode safe)
   useEffect(() => {
     const trimmed = query.trim();
     if (!trimmed) {
+      if (searchParamsRef.current.get('q')) {
+        prevUrlQRef.current = '';
+        setSearchParamsRef.current({}, { replace: true });
+      }
       const chipToLoad = activeChip || 'trending';
       if (!activeChip) {
         setActiveChip('trending');
@@ -288,12 +295,14 @@ const Search = () => {
     const delayDebounceFn = setTimeout(() => {
       setPage(1);
       prevUrlQRef.current = trimmed;
-      setSearchParams({ q: trimmed });
+      if (searchParamsRef.current.get('q') !== trimmed) {
+        setSearchParamsRef.current({ q: trimmed }, { replace: true });
+      }
       fetchSearchResults(trimmed, 1, false);
     }, 450);
 
     return () => clearTimeout(delayDebounceFn);
-  }, [query, activeChip, fetchChipResults, fetchSearchResults, setSearchParams]);
+  }, [query, activeChip, fetchChipResults, fetchSearchResults]);
 
   // Infinite scroll for BOTH text search & discovery chips
   useEffect(() => {
@@ -381,7 +390,7 @@ const Search = () => {
               onClick={() => {
                 setQuery('');
                 prevUrlQRef.current = '';
-                setSearchParams({});
+                setSearchParamsRef.current({}, { replace: true });
                 setActiveChip('trending');
                 setPage(1);
               }}

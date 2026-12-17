@@ -1,4 +1,4 @@
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useUser } from '../context/userContext';
 import {
@@ -38,6 +38,25 @@ const Profiles = () => {
   const [editingName, setEditingName] = useState('');
   const [backupMessage, setBackupMessage] = useState('');
   const fileInputRef = useRef(null);
+  const backupMsgTimerRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (backupMsgTimerRef.current) {
+        clearTimeout(backupMsgTimerRef.current);
+      }
+    };
+  }, []);
+
+  const scheduleBackupMsgClear = (delayMs) => {
+    if (backupMsgTimerRef.current) {
+      clearTimeout(backupMsgTimerRef.current);
+    }
+    backupMsgTimerRef.current = setTimeout(() => {
+      setBackupMessage('');
+      backupMsgTimerRef.current = null;
+    }, delayMs);
+  };
 
   const handleSelectProfile = (profileId) => {
     setActiveProfileId(profileId);
@@ -71,12 +90,16 @@ const Profiles = () => {
   const handleExport = () => {
     exportUserData(data);
     setBackupMessage('Profiles exported.');
-    setTimeout(() => setBackupMessage(''), 3000);
+    scheduleBackupMsgClear(3000);
   };
 
   const handleImportFile = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (backupMsgTimerRef.current) {
+      clearTimeout(backupMsgTimerRef.current);
+      backupMsgTimerRef.current = null;
+    }
     try {
       const text = await file.text();
       const imported = parseImportedUserData(text);
@@ -92,7 +115,7 @@ const Profiles = () => {
       setBackupMessage('Could not read backup file.');
     } finally {
       e.target.value = '';
-      setTimeout(() => setBackupMessage(''), 3500);
+      scheduleBackupMsgClear(3500);
     }
   };
 
@@ -173,7 +196,13 @@ const Profiles = () => {
                   <button
                     type="button"
                     className="delete-profile"
-                    onClick={() => deleteProfile(p.id)}
+                    onClick={() => {
+                      if (editingId === p.id) {
+                        setEditingId(null);
+                        setEditingName('');
+                      }
+                      deleteProfile(p.id);
+                    }}
                     aria-label={`Delete ${p.name} profile`}
                     title="Delete profile"
                   >

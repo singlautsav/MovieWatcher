@@ -108,6 +108,7 @@ const Explore = () => {
   const [genres, setGenres] = useState([]);
 
   const [searchQuery, setSearchQuery] = useState('');
+  const [submittedQuery, setSubmittedQuery] = useState('');
   const [activeChip, setActiveChip] = useState(null);
   const [selectedGenre, setSelectedGenre] = useState('');
   const [minRating, setMinRating] = useState(0);
@@ -124,6 +125,15 @@ const Explore = () => {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [showFilters]);
+
+  useEffect(() => {
+    if (!isMobile || !showFilters) return undefined;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [isMobile, showFilters]);
   const sentinelRef = useRef(null);
   const loadingRef = useRef(false);
   const requestIdRef = useRef(0);
@@ -134,6 +144,7 @@ const Explore = () => {
     setSelectedGenre('');
     setActiveChip(null);
     setSearchQuery('');
+    setSubmittedQuery('');
     setIsSearchMode(false);
     setPage(1);
     setItems([]);
@@ -160,8 +171,8 @@ const Explore = () => {
       try {
         let data = null;
 
-        if (isSearchMode && searchQuery.trim() !== '') {
-          data = await searchContent(searchQuery.trim(), pageNum);
+        if (isSearchMode && submittedQuery !== '') {
+          data = await searchContent(submittedQuery, pageNum);
         } else if (activeChip) {
           const chip = EXPLORE_DISCOVERY_CHIPS.find((c) => c.id === activeChip);
           if (chip) {
@@ -236,7 +247,7 @@ const Explore = () => {
     [
       mediaType,
       isSearchMode,
-      searchQuery,
+      submittedQuery,
       sortBy,
       minRating,
       selectedGenre,
@@ -270,8 +281,10 @@ const Explore = () => {
 
   const handleSearchSubmit = (e) => {
     e.preventDefault();
-    if (searchQuery.trim()) {
+    const trimmed = searchQuery.trim();
+    if (trimmed) {
       setActiveChip(null);
+      setSubmittedQuery(trimmed);
       setIsSearchMode(true);
       setPage(1);
     }
@@ -279,6 +292,7 @@ const Explore = () => {
 
   const clearSearch = () => {
     setSearchQuery('');
+    setSubmittedQuery('');
     setIsSearchMode(false);
     setPage(1);
   };
@@ -290,6 +304,7 @@ const Explore = () => {
       setActiveChip(chipId);
       setIsSearchMode(false);
       setSearchQuery('');
+      setSubmittedQuery('');
     }
     setPage(1);
   };
@@ -533,8 +548,17 @@ const Explore = () => {
               <div
                 className={`bottom-sheet-overlay ${showFilters ? 'active' : ''}`}
                 onClick={() => setShowFilters(false)}
+                aria-hidden={!showFilters}
+                inert={!showFilters}
               />
-              <div className={`bottom-sheet ${showFilters ? 'open' : ''}`}>
+              <div
+                className={`bottom-sheet ${showFilters ? 'open' : ''}`}
+                aria-hidden={!showFilters}
+                inert={!showFilters}
+                role={showFilters ? 'dialog' : undefined}
+                aria-modal={showFilters ? 'true' : undefined}
+                aria-label={showFilters ? 'Filters' : undefined}
+              >
                 <div className="bottom-sheet-handle" />
                 <div className="bottom-sheet-header">
                   <h3>Filters</h3>

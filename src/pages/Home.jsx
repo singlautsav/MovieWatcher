@@ -64,8 +64,11 @@ const Home = () => {
   const [recommendations, setRecommendations] = useState({ movies: [], tv: [] });
   const [starterPicks, setStarterPicks] = useState([]);
   const [retryCount, setRetryCount] = useState(0);
-  const [fetchStats, setFetchStats] = useState({ success: 0, error: 0 });
+  const [movieStats, setMovieStats] = useState({ success: 0, error: 0 });
+  const [tvStats, setTvStats] = useState({ success: 0, error: 0 });
+  const [bannerStatus, setBannerStatus] = useState(null);
   const [bannerOk, setBannerOk] = useState(true);
+  const [bannerVisible, setBannerVisible] = useState(true);
 
   const historyList = useMemo(() => {
     if (!activeProfile?.history) return [];
@@ -87,8 +90,22 @@ const Home = () => {
   const credentialsPresent = hasTMDBCredentials();
 
   useEffect(() => {
-    setFetchStats({ success: 0, error: 0 });
+    setMovieStats({ success: 0, error: 0 });
+    setTvStats({ success: 0, error: 0 });
+  }, [retryCount, watchRegion]);
+
+  useEffect(() => {
+    if (mode === 'tv') {
+      setMovieStats({ success: 0, error: 0 });
+    } else if (mode === 'movie') {
+      setTvStats({ success: 0, error: 0 });
+    }
+  }, [mode]);
+
+  useEffect(() => {
+    setBannerStatus(null);
     setBannerOk(true);
+    setBannerVisible(true);
   }, [mode, retryCount, watchRegion]);
 
   useEffect(() => {
@@ -176,8 +193,15 @@ const Home = () => {
     [watchRegion]
   );
 
-  const handleRowStatusChange = useCallback((ok) => {
-    setFetchStats((prev) => ({
+  const handleMovieRowStatusChange = useCallback((ok) => {
+    setMovieStats((prev) => ({
+      success: prev.success + (ok ? 1 : 0),
+      error: prev.error + (ok ? 0 : 1),
+    }));
+  }, []);
+
+  const handleTvRowStatusChange = useCallback((ok) => {
+    setTvStats((prev) => ({
       success: prev.success + (ok ? 1 : 0),
       error: prev.error + (ok ? 0 : 1),
     }));
@@ -185,15 +209,19 @@ const Home = () => {
 
   const handleBannerStatusChange = useCallback((ok) => {
     setBannerOk(ok);
-    setFetchStats((prev) => ({
-      success: prev.success + (ok ? 1 : 0),
-      error: prev.error + (ok ? 0 : 1),
-    }));
+    setBannerStatus(ok ? 'ok' : 'error');
+  }, []);
+
+  const handleBannerVisibilityChange = useCallback((visible) => {
+    setBannerVisible(visible);
   }, []);
 
   const handleRetry = () => {
-    setFetchStats({ success: 0, error: 0 });
+    setMovieStats({ success: 0, error: 0 });
+    setTvStats({ success: 0, error: 0 });
+    setBannerStatus(null);
     setBannerOk(true);
+    setBannerVisible(true);
     setRetryCount((c) => c + 1);
   };
 
@@ -212,8 +240,16 @@ const Home = () => {
     [dismissRecommendation]
   );
 
+  const visibleSuccess =
+    (bannerStatus === 'ok' ? 1 : 0) +
+    (mode !== 'tv' ? movieStats.success : 0) +
+    (mode !== 'movie' ? tvStats.success : 0);
+  const visibleError =
+    (bannerStatus === 'error' ? 1 : 0) +
+    (mode !== 'tv' ? movieStats.error : 0) +
+    (mode !== 'movie' ? tvStats.error : 0);
   const showTMDBError =
-    !credentialsPresent || (fetchStats.error > 0 && fetchStats.success === 0);
+    !credentialsPresent || (visibleError > 0 && visibleSuccess === 0);
 
   return (
     <div className="home-dashboard page-enter">
@@ -224,10 +260,11 @@ const Home = () => {
         refreshToken={retryCount}
         suppressError
         onStatusChange={handleBannerStatusChange}
+        onVisibilityChange={handleBannerVisibilityChange}
       />
 
       <div
-        className={`home-rows-container ${!bannerOk || !credentialsPresent ? 'home-rows-no-banner' : ''}`}
+        className={`home-rows-container ${!bannerOk || !bannerVisible || !credentialsPresent ? 'home-rows-no-banner' : ''}`}
       >
         {/* Glassmorphic Error / Retry Banner on TMDB Failure or Missing Credentials */}
         {showTMDBError && (
@@ -329,7 +366,7 @@ const Home = () => {
               type="movie"
               refreshToken={retryCount}
               suppressError
-              onStatusChange={handleRowStatusChange}
+              onStatusChange={handleMovieRowStatusChange}
             />
             <Row
               title="Trending Movies"
@@ -338,7 +375,7 @@ const Home = () => {
               type="movie"
               refreshToken={retryCount}
               suppressError
-              onStatusChange={handleRowStatusChange}
+              onStatusChange={handleMovieRowStatusChange}
             />
             <Row
               title="Top Rated Movies"
@@ -347,7 +384,7 @@ const Home = () => {
               type="movie"
               refreshToken={retryCount}
               suppressError
-              onStatusChange={handleRowStatusChange}
+              onStatusChange={handleMovieRowStatusChange}
             />
             <Row
               title="Bollywood Hits"
@@ -356,7 +393,7 @@ const Home = () => {
               type="movie"
               refreshToken={retryCount}
               suppressError
-              onStatusChange={handleRowStatusChange}
+              onStatusChange={handleMovieRowStatusChange}
             />
             <Row
               title="Hollywood Blockbusters"
@@ -365,7 +402,7 @@ const Home = () => {
               type="movie"
               refreshToken={retryCount}
               suppressError
-              onStatusChange={handleRowStatusChange}
+              onStatusChange={handleMovieRowStatusChange}
             />
             <Row
               title="Action Thrillers"
@@ -374,7 +411,7 @@ const Home = () => {
               type="movie"
               refreshToken={retryCount}
               suppressError
-              onStatusChange={handleRowStatusChange}
+              onStatusChange={handleMovieRowStatusChange}
             />
             <Row
               title="Sci-Fi & Fantasy"
@@ -383,7 +420,7 @@ const Home = () => {
               type="movie"
               refreshToken={retryCount}
               suppressError
-              onStatusChange={handleRowStatusChange}
+              onStatusChange={handleMovieRowStatusChange}
             />
             <Row
               title="Comedies"
@@ -392,7 +429,7 @@ const Home = () => {
               type="movie"
               refreshToken={retryCount}
               suppressError
-              onStatusChange={handleRowStatusChange}
+              onStatusChange={handleMovieRowStatusChange}
             />
             <Row
               title="Romance"
@@ -401,7 +438,7 @@ const Home = () => {
               type="movie"
               refreshToken={retryCount}
               suppressError
-              onStatusChange={handleRowStatusChange}
+              onStatusChange={handleMovieRowStatusChange}
             />
             <Row
               title="Crime Thrillers"
@@ -410,7 +447,7 @@ const Home = () => {
               type="movie"
               refreshToken={retryCount}
               suppressError
-              onStatusChange={handleRowStatusChange}
+              onStatusChange={handleMovieRowStatusChange}
             />
             <Row
               title="Horror Flicks"
@@ -419,7 +456,7 @@ const Home = () => {
               type="movie"
               refreshToken={retryCount}
               suppressError
-              onStatusChange={handleRowStatusChange}
+              onStatusChange={handleMovieRowStatusChange}
             />
             <Row
               title="Family Friendly"
@@ -428,7 +465,7 @@ const Home = () => {
               type="movie"
               refreshToken={retryCount}
               suppressError
-              onStatusChange={handleRowStatusChange}
+              onStatusChange={handleMovieRowStatusChange}
             />
             <Row
               title="Animation"
@@ -437,7 +474,7 @@ const Home = () => {
               type="movie"
               refreshToken={retryCount}
               suppressError
-              onStatusChange={handleRowStatusChange}
+              onStatusChange={handleMovieRowStatusChange}
             />
             <Row
               title="Documentaries"
@@ -446,7 +483,7 @@ const Home = () => {
               type="movie"
               refreshToken={retryCount}
               suppressError
-              onStatusChange={handleRowStatusChange}
+              onStatusChange={handleMovieRowStatusChange}
             />
           </>
         )}
@@ -461,7 +498,7 @@ const Home = () => {
               type="tv"
               refreshToken={retryCount}
               suppressError
-              onStatusChange={handleRowStatusChange}
+              onStatusChange={handleTvRowStatusChange}
             />
             <Row
               title="NETFLIX ORIGINALS"
@@ -471,7 +508,7 @@ const Home = () => {
               type="tv"
               refreshToken={retryCount}
               suppressError
-              onStatusChange={handleRowStatusChange}
+              onStatusChange={handleTvRowStatusChange}
             />
             <Row
               title="AMAZON PRIME"
@@ -481,7 +518,7 @@ const Home = () => {
               type="tv"
               refreshToken={retryCount}
               suppressError
-              onStatusChange={handleRowStatusChange}
+              onStatusChange={handleTvRowStatusChange}
             />
             <Row
               title="HBO MAX"
@@ -491,7 +528,7 @@ const Home = () => {
               type="tv"
               refreshToken={retryCount}
               suppressError
-              onStatusChange={handleRowStatusChange}
+              onStatusChange={handleTvRowStatusChange}
             />
             <Row
               title="APPLE TV+"
@@ -501,7 +538,7 @@ const Home = () => {
               type="tv"
               refreshToken={retryCount}
               suppressError
-              onStatusChange={handleRowStatusChange}
+              onStatusChange={handleTvRowStatusChange}
             />
             <Row
               title="DISNEY+"
@@ -511,7 +548,7 @@ const Home = () => {
               type="tv"
               refreshToken={retryCount}
               suppressError
-              onStatusChange={handleRowStatusChange}
+              onStatusChange={handleTvRowStatusChange}
             />
             <Row
               title="Sci-Fi & Fantasy TV"
@@ -520,7 +557,7 @@ const Home = () => {
               type="tv"
               refreshToken={retryCount}
               suppressError
-              onStatusChange={handleRowStatusChange}
+              onStatusChange={handleTvRowStatusChange}
             />
             <Row
               title="Anime Collection"
@@ -529,7 +566,7 @@ const Home = () => {
               type="tv"
               refreshToken={retryCount}
               suppressError
-              onStatusChange={handleRowStatusChange}
+              onStatusChange={handleTvRowStatusChange}
             />
             <Row
               title="K-Dramas"
@@ -538,7 +575,7 @@ const Home = () => {
               type="tv"
               refreshToken={retryCount}
               suppressError
-              onStatusChange={handleRowStatusChange}
+              onStatusChange={handleTvRowStatusChange}
             />
             <Row
               title="Crime TV"
@@ -547,7 +584,7 @@ const Home = () => {
               type="tv"
               refreshToken={retryCount}
               suppressError
-              onStatusChange={handleRowStatusChange}
+              onStatusChange={handleTvRowStatusChange}
             />
             <Row
               title="Reality TV"
@@ -556,7 +593,7 @@ const Home = () => {
               type="tv"
               refreshToken={retryCount}
               suppressError
-              onStatusChange={handleRowStatusChange}
+              onStatusChange={handleTvRowStatusChange}
             />
           </>
         )}

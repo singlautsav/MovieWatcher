@@ -68,8 +68,8 @@ const Favorites = () => {
       };
     }
 
+    setLoadingPicker(true);
     const timer = setTimeout(async () => {
-      setLoadingPicker(true);
       try {
         const data = await searchContent(trimmed, 1);
         if (cancelled) return;

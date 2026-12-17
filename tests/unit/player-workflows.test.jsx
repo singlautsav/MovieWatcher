@@ -3,6 +3,8 @@ import { render, screen, waitFor, fireEvent, act } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import Player from '../../src/pages/Player';
 import MovieCard from '../../src/components/MovieCard';
+import TrailerModal from '../../src/components/TrailerModal';
+import ShareModal from '../../src/components/ShareModal';
 import { UserProvider } from '../../src/context/UserContext.jsx';
 import { saveUserData } from '../../src/services/storage';
 import { clearTMDBCache } from '../../src/services/tmdb';
@@ -10,13 +12,18 @@ import { clearProviderProbeCache } from '../../src/services/providers';
 
 const LocationProbe = () => {
   const location = useLocation();
-  return <div data-testid="location-probe">{`${location.pathname}${location.search}`}</div>;
+  return (
+    <>
+      <div data-testid="location-probe">{`${location.pathname}${location.search}`}</div>
+      <div data-testid="location-state-probe">{JSON.stringify(location.state ?? null)}</div>
+    </>
+  );
 };
 
-const NavTrigger = ({ to, label }) => {
+const NavTrigger = ({ to, label, state }) => {
   const navigate = useNavigate();
   return (
-    <button type="button" onClick={() => navigate(to)}>
+    <button type="button" onClick={() => navigate(to, state ? { state } : undefined)}>
       {label}
     </button>
   );
@@ -95,6 +102,8 @@ describe('Player workflows', () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+    document.body.style.overflow = '';
     localStorage.clear();
     clearTMDBCache();
     clearProviderProbeCache();
@@ -651,5 +660,715 @@ describe('Player workflows', () => {
       expect(screen.getByTestId('location-probe')).toHaveTextContent('/play/tv/1399?s=1&e=2');
     });
     expect(screen.getByRole('button', { name: 'Exit fullscreen to details' })).toBeInTheDocument();
+  });
+
+  it('BUG-01: clears sticky mini-player on cross-title MovieCard launch, blocks "t" in immersive mode, and exits OS fullscreen for non-fullscreen targets', async () => {
+    const scrollToMock = vi.fn();
+    const exitFullscreenMock = vi.fn().mockResolvedValue(undefined);
+    const originalScrollTo = window.scrollTo;
+    const originalExitFullscreen = document.exitFullscreen;
+    const originalRAF = window.requestAnimationFrame;
+    const originalScrollYDesc = Object.getOwnPropertyDescriptor(window, 'scrollY');
+
+    let currentScrollY = 0;
+    Object.defineProperty(window, 'scrollY', {
+      configurable: true,
+      get: () => currentScrollY,
+    });
+    window.scrollTo = scrollToMock;
+    window.requestAnimationFrame = (cb) => {
+      cb();
+      return 1;
+    };
+    document.exitFullscreen = exitFullscreenMock;
+
+    try {
+      const MOVIE_550_WITH_REC = {
+        ...MOVIE_550,
+        recommendations: {
+          results: [
+            {
+              id: 603,
+              title: 'The Matrix',
+              media_type: 'movie',
+              poster_path: '/matrix.jpg',
+              vote_average: 8.7,
+            },
+          ],
+        },
+      };
+      const MOVIE_603 = {
+        ...MOVIE_550,
+        id: 603,
+        title: 'The Matrix',
+        release_date: '1999-03-31',
+        recommendations: { results: [] },
+      };
+
+      const fetchMock = vi.fn(async (url) => {
+        if (url.includes('/movie/550')) {
+          return { ok: true, status: 200, json: async () => MOVIE_550_WITH_REC };
+        }
+        if (url.includes('/movie/603')) {
+          return { ok: true, status: 200, json: async () => MOVIE_603 };
+        }
+        return { type: 'opaque', status: 0 };
+      });
+      vi.stubGlobal('fetch', fetchMock);
+
+      const { container } = renderPlayer(
+        '/play/movie/550',
+        <NavTrigger to="/play/movie/550" label="Back to 550 non-fs" />
+      );
+
+      expect(await screen.findByRole('heading', { name: 'Fight Club' })).toBeInTheDocument();
+
+      // Scroll down to trigger sticky mini-player
+      currentScrollY = 600;
+      fireEvent.scroll(window);
+      await waitFor(() => {
+        expect(container.querySelector('.sticky-mini-player')).not.toBeNull();
+      });
+
+      // Navigate via MovieCard link in "More Like This" (sets state: { startFullscreen: true })
+      fireEvent.click(screen.getByRole('link', { name: /The Matrix/i }));
+
+      expect(await screen.findByRole('heading', { name: 'The Matrix' })).toBeInTheDocument();
+      const exitBtn = await screen.findByRole('button', { name: 'Exit fullscreen to details' });
+      expect(exitBtn.closest('.video-container-wrapper')).toHaveClass('immersive-fullscreen');
+      expect(container.querySelector('.sticky-mini-player')).toBeNull();
+      expect(container.querySelector('.mini-active')).toBeNull();
+      expect(scrollToMock).toHaveBeenCalledWith({ top: 0, behavior: 'auto' });
+
+      // Pressing "t" while in immersive mode must NOT toggle theater mode behind fullscreen
+      fireEvent.keyDown(window, { key: 't' });
+      expect(container.querySelector('.theater-active')).toBeNull();
+
+      // Navigating from an OS-fullscreen title to a non-fullscreen title calls exitAppFullscreen()
+      Object.defineProperty(document, 'fullscreenElement', {
+        configurable: true,
+        get: () => document.documentElement,
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Back to 550 non-fs' }));
+      await waitFor(() => {
+        expect(exitFullscreenMock).toHaveBeenCalled();
+      });
+    } finally {
+      window.scrollTo = originalScrollTo;
+      window.requestAnimationFrame = originalRAF;
+      document.exitFullscreen = originalExitFullscreen;
+      Object.defineProperty(document, 'fullscreenElement', {
+        configurable: true,
+        get: () => null,
+      });
+      if (originalScrollYDesc) {
+        Object.defineProperty(window, 'scrollY', originalScrollYDesc);
+      } else {
+        delete window.scrollY;
+      }
+    }
+  });
+
+  it('BUG-02: prevents stale TV details flash on /play/tv/550 -> /play/movie/550 and clears startFullscreen on exit & Retry', async () => {
+    let resolveMovie550;
+    const movie550Promise = new Promise((resolve) => {
+      resolveMovie550 = resolve;
+    });
+    let movieAttempts = 0;
+
+    const TV_550 = {
+      id: 550,
+      name: 'TV Collision Show',
+      first_air_date: '2018-05-01',
+      seasons: [{ season_number: 1, episode_count: 1 }],
+      videos: { results: [] },
+      credits: { cast: [], crew: [] },
+    };
+
+    const fetchMock = vi.fn(async (url) => {
+      if (url.includes('/tv/550/season/1')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            season_number: 1,
+            episodes: [{ episode_number: 1, name: 'Collision Pilot' }],
+          }),
+        };
+      }
+      if (url.includes('/tv/550')) {
+        return { ok: true, status: 200, json: async () => TV_550 };
+      }
+      if (url.includes('/movie/550')) {
+        movieAttempts += 1;
+        if (movieAttempts === 1) {
+          return movie500Once();
+        }
+        return movie550Promise;
+      }
+      return { type: 'opaque', status: 0 };
+    });
+
+    function movie500Once() {
+      return Promise.resolve({ ok: false, status: 500 });
+    }
+
+    vi.stubGlobal('fetch', fetchMock);
+
+    // Part A: TV/Movie ID collision guard
+    const partA = renderPlayer(
+      '/play/tv/550',
+      <NavTrigger to="/play/movie/550" label="Go Movie 550" />
+    );
+
+    expect(await screen.findByRole('heading', { name: 'TV Collision Show' })).toBeInTheDocument();
+    expect(screen.getByText('S1 : E1')).toBeInTheDocument();
+
+    // Switch to /play/movie/550 (pending movie load must not flash TV_550)
+    movieAttempts = 1; // make first movie load use movie550Promise directly
+    fireEvent.click(screen.getByRole('button', { name: 'Go Movie 550' }));
+
+    // Must immediately show loading instead of flashing TV_550 under movie mode
+    expect(screen.queryByRole('heading', { name: 'TV Collision Show' })).not.toBeInTheDocument();
+    expect(screen.getByText('Loading Media Details...')).toBeInTheDocument();
+
+    await act(async () => {
+      resolveMovie550({ ok: true, status: 200, json: async () => MOVIE_550 });
+    });
+
+    expect(await screen.findByRole('heading', { name: 'Fight Club' })).toBeInTheDocument();
+    expect(screen.queryByText('S1 : E1')).not.toBeInTheDocument();
+    partA.unmount();
+
+    // Part A2: Initial details failure with startFullscreen: true exits fullscreen and Retry does NOT re-force fullscreen
+    clearTMDBCache();
+    let retryFailAttempts = 0;
+    const fetchRetryMock = vi.fn(async (url) => {
+      if (url.includes('/movie/550')) {
+        retryFailAttempts += 1;
+        if (retryFailAttempts === 1) return { ok: false, status: 500 };
+        return { ok: true, status: 200, json: async () => MOVIE_550 };
+      }
+      return { type: 'opaque', status: 0 };
+    });
+    vi.stubGlobal('fetch', fetchRetryMock);
+
+    const partRetry = renderPlayer({
+      pathname: '/play/movie/550',
+      state: { startFullscreen: true },
+    });
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load media details');
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByRole('heading', { name: 'Fight Club' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Exit fullscreen to details' })).not.toBeInTheDocument();
+    partRetry.unmount();
+
+    // Part B: startFullscreen cleared on Exit button AND native fullscreenchange (OS Escape)
+    clearTMDBCache();
+    const fetchFsMock = vi.fn(async (url) => {
+      if (url.includes('/tv/1399/season/1')) {
+        return { ok: true, status: 200, json: async () => ({ season_number: 1, ...TV_1399_SEASONS[1] }) };
+      }
+      if (url.includes('/tv/1399')) {
+        return { ok: true, status: 200, json: async () => TV_1399 };
+      }
+      return { type: 'opaque', status: 0 };
+    });
+    vi.stubGlobal('fetch', fetchFsMock);
+
+    const requestFullscreenMock = vi.fn().mockResolvedValue(undefined);
+    const originalRequestFullscreen = document.documentElement.requestFullscreen;
+    document.documentElement.requestFullscreen = requestFullscreenMock;
+
+    try {
+      const { unmount } = render(
+        <UserProvider>
+          <MemoryRouter initialEntries={['/']}>
+            <LocationProbe />
+            <Routes>
+              <Route
+                path="/"
+                element={
+                  <MovieCard
+                    item={{
+                      id: 1399,
+                      name: 'Game of Thrones',
+                      media_type: 'tv',
+                      poster_path: '/got.jpg',
+                      vote_average: 8.4,
+                    }}
+                    type="tv"
+                  />
+                }
+              />
+              <Route path="/play/:type/:id" element={<Player />} />
+            </Routes>
+          </MemoryRouter>
+        </UserProvider>
+      );
+
+      fireEvent.click(screen.getByRole('link', { name: /Game of Thrones/i }));
+      const exitBtn = await screen.findByRole('button', { name: 'Exit fullscreen to details' });
+      expect(screen.getByTestId('location-probe')).toHaveTextContent('/play/tv/1399?s=1&e=1');
+      expect(JSON.parse(screen.getByTestId('location-state-probe').textContent)).toMatchObject({
+        startFullscreen: true,
+      });
+
+      fireEvent.click(exitBtn);
+      await waitFor(() => {
+        expect(screen.queryByRole('button', { name: 'Exit fullscreen to details' })).not.toBeInTheDocument();
+      });
+      expect(screen.getByTestId('location-probe')).toHaveTextContent('/play/tv/1399?s=1&e=1');
+      expect(JSON.parse(screen.getByTestId('location-state-probe').textContent)).toMatchObject({
+        startFullscreen: false,
+      });
+      unmount();
+
+      // Now test OS Escape (fullscreenchange) clearing startFullscreen
+      render(
+        <UserProvider>
+          <MemoryRouter initialEntries={['/']}>
+            <LocationProbe />
+            <Routes>
+              <Route
+                path="/"
+                element={
+                  <MovieCard
+                    item={{
+                      id: 1399,
+                      name: 'Game of Thrones',
+                      media_type: 'tv',
+                      poster_path: '/got.jpg',
+                      vote_average: 8.4,
+                    }}
+                    type="tv"
+                  />
+                }
+              />
+              <Route path="/play/:type/:id" element={<Player />} />
+            </Routes>
+          </MemoryRouter>
+        </UserProvider>
+      );
+
+      Object.defineProperty(document, 'fullscreenElement', {
+        configurable: true,
+        get: () => document.documentElement,
+      });
+      fireEvent.click(screen.getByRole('link', { name: /Game of Thrones/i }));
+      fireEvent(document, new Event('fullscreenchange'));
+      await screen.findByRole('button', { name: 'Exit fullscreen to details' });
+
+      Object.defineProperty(document, 'fullscreenElement', {
+        configurable: true,
+        get: () => null,
+      });
+      fireEvent(document, new Event('fullscreenchange'));
+
+      await waitFor(() => {
+        expect(JSON.parse(screen.getByTestId('location-state-probe').textContent)).toMatchObject({
+          startFullscreen: false,
+        });
+      });
+      expect(screen.getByTestId('location-probe')).toHaveTextContent('/play/tv/1399?s=1&e=1');
+    } finally {
+      Object.defineProperty(document, 'fullscreenElement', {
+        configurable: true,
+        get: () => null,
+      });
+      document.documentElement.requestFullscreen = originalRequestFullscreen;
+    }
+  });
+
+  it('BUG-03: flushes watch progress on visibilitychange when tab becomes hidden', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let visState = 'visible';
+    const originalVisDesc = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      get: () => visState,
+    });
+
+    try {
+      const fetchMock = vi.fn(async (url) => {
+        if (url.includes('/movie/550')) {
+          return { ok: true, status: 200, json: async () => MOVIE_550 };
+        }
+        return { type: 'opaque', status: 0 };
+      });
+      vi.stubGlobal('fetch', fetchMock);
+
+      renderPlayer('/play/movie/550');
+      await screen.findByRole('heading', { name: 'Fight Club' });
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10000);
+      });
+
+      visState = 'hidden';
+      fireEvent(document, new Event('visibilitychange'));
+
+      const stored = JSON.parse(localStorage.getItem('movieWatcherData'));
+      expect(stored.profiles[0].history['550'].watchedSeconds).toBe(10);
+    } finally {
+      if (originalVisDesc) {
+        Object.defineProperty(document, 'visibilityState', originalVisDesc);
+      } else {
+        delete document.visibilityState;
+      }
+    }
+  });
+
+  it('BUG-04: syncs season & episode when URL ?s=&e= changes on the same TV series', async () => {
+    const fetchMock = vi.fn(async (url) => {
+      if (url.includes('/tv/1399/season/1')) {
+        return { ok: true, status: 200, json: async () => ({ season_number: 1, ...TV_1399_SEASONS[1] }) };
+      }
+      if (url.includes('/tv/1399/season/2')) {
+        return { ok: true, status: 200, json: async () => ({ season_number: 2, ...TV_1399_SEASONS[2] }) };
+      }
+      if (url.includes('/tv/1399')) {
+        return { ok: true, status: 200, json: async () => TV_1399 };
+      }
+      return { type: 'opaque', status: 0 };
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderPlayer(
+      '/play/tv/1399?s=2&e=1',
+      <NavTrigger to="/play/tv/1399?s=1&e=2" label="Navigate S1 E2" />
+    );
+
+    await screen.findByRole('heading', { name: 'Game of Thrones' });
+    expect(screen.getByText('S2 : E1')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Navigate S1 E2' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('S1 : E2')).toBeInTheDocument();
+    });
+    expect(screen.getByTitle('Video Player').getAttribute('src')).toContain('/tv/1399/1/2');
+  });
+
+  it('BUG-05: skips episode_count: 0 seasons on Next/Prev Episode and aborts stale handlePrevEpisode across show navigation', async () => {
+    const TV_SKIP = {
+      id: 700,
+      name: 'Skip Season Show',
+      seasons: [
+        { season_number: 1, episode_count: 1 },
+        { season_number: 2, episode_count: 0 },
+        { season_number: 3, episode_count: 1 },
+      ],
+      videos: { results: [] },
+      credits: { cast: [], crew: [] },
+    };
+    const TV_NULL_COUNT = {
+      id: 300,
+      name: 'Null Count Show',
+      seasons: [
+        { season_number: 1, episode_count: null },
+        { season_number: 2, episode_count: 1 },
+      ],
+      videos: { results: [] },
+      credits: { cast: [], crew: [] },
+    };
+    const TV_200 = {
+      id: 200,
+      name: 'Second Series',
+      seasons: [{ season_number: 1, episode_count: 1 }],
+      videos: { results: [] },
+      credits: { cast: [], crew: [] },
+    };
+
+    let resolveNullSeason1;
+    let capturedAbortSignal = null;
+    const nullSeason1Promise = new Promise((resolve) => {
+      resolveNullSeason1 = resolve;
+    });
+
+    const fetchMock = vi.fn(async (url, init) => {
+      if (url.includes('/tv/700/season/1')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            season_number: 1,
+            episodes: [{ episode_number: 1, name: 'S1 E1' }],
+          }),
+        };
+      }
+      if (url.includes('/tv/700/season/3')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            season_number: 3,
+            episodes: [{ episode_number: 1, name: 'S3 E1' }],
+          }),
+        };
+      }
+      if (url.includes('/tv/700')) {
+        return { ok: true, status: 200, json: async () => TV_SKIP };
+      }
+      if (url.includes('/tv/300/season/1')) {
+        capturedAbortSignal = init?.signal || null;
+        return nullSeason1Promise;
+      }
+      if (url.includes('/tv/300/season/2')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            season_number: 2,
+            episodes: [{ episode_number: 1, name: 'S2 E1' }],
+          }),
+        };
+      }
+      if (url.includes('/tv/300')) {
+        return { ok: true, status: 200, json: async () => TV_NULL_COUNT };
+      }
+      if (url.includes('/tv/200/season/1')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            season_number: 1,
+            episodes: [{ episode_number: 1, name: 'Show 200 Pilot' }],
+          }),
+        };
+      }
+      if (url.includes('/tv/200')) {
+        return { ok: true, status: 200, json: async () => TV_200 };
+      }
+      return { type: 'opaque', status: 0 };
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    // Part A: skip empty season 2 on Next & Prev Episode
+    const firstRender = renderPlayer('/play/tv/700?s=1&e=1');
+    await screen.findByRole('heading', { name: 'Skip Season Show' });
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Next Episode' })).toBeEnabled();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Next Episode' }));
+    await waitFor(() => {
+      expect(screen.getByTestId('location-probe')).toHaveTextContent('/play/tv/700?s=3&e=1');
+    });
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Previous Episode' })).toBeEnabled();
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Previous Episode' }));
+    await waitFor(() => {
+      expect(screen.getByTestId('location-probe')).toHaveTextContent('/play/tv/700?s=1&e=1');
+    });
+    firstRender.unmount();
+
+    // Part B: abort/ignore in-flight handlePrevEpisode after navigating to another show
+    renderPlayer(
+      '/play/tv/300?s=2&e=1',
+      <NavTrigger to="/play/tv/200" label="Switch to 200" />
+    );
+    await screen.findByRole('heading', { name: 'Null Count Show' });
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Previous Episode' })).toBeEnabled();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Previous Episode' }));
+    await waitFor(() => {
+      expect(capturedAbortSignal).not.toBeNull();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Switch to 200' }));
+    expect(await screen.findByRole('heading', { name: 'Second Series' })).toBeInTheDocument();
+    expect(capturedAbortSignal.aborted).toBe(true);
+
+    await act(async () => {
+      resolveNullSeason1({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          season_number: 1,
+          episodes: [
+            { episode_number: 1, name: 'Ep 1' },
+            { episode_number: 5, name: 'Ep 5' },
+          ],
+        }),
+      });
+    });
+
+    expect(screen.getByTestId('location-probe')).toHaveTextContent('/play/tv/200?s=1&e=1');
+    expect(screen.getByText('S1 : E1')).toBeInTheDocument();
+  });
+
+  it('BUG-05: aborts stale in-flight handlePrevEpisode when switching seasons or ?s=&e= on the same show', async () => {
+    const TV_300_3SEASONS = {
+      id: 300,
+      name: 'Null Count Show',
+      seasons: [
+        { season_number: 1, episode_count: null },
+        { season_number: 2, episode_count: 1 },
+        { season_number: 3, episode_count: 1 },
+      ],
+      videos: { results: [] },
+      credits: { cast: [], crew: [] },
+    };
+
+    let resolveNullSeason1;
+    let capturedAbortSignal = null;
+    const nullSeason1Promise = new Promise((resolve) => {
+      resolveNullSeason1 = resolve;
+    });
+
+    const fetchMock = vi.fn(async (url, init) => {
+      if (url.includes('/tv/300/season/1')) {
+        capturedAbortSignal = init?.signal || null;
+        return nullSeason1Promise;
+      }
+      if (url.includes('/tv/300/season/2')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            season_number: 2,
+            episodes: [{ episode_number: 1, name: 'S2 E1' }],
+          }),
+        };
+      }
+      if (url.includes('/tv/300/season/3')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            season_number: 3,
+            episodes: [{ episode_number: 1, name: 'S3 E1' }],
+          }),
+        };
+      }
+      if (url.includes('/tv/300')) {
+        return { ok: true, status: 200, json: async () => TV_300_3SEASONS };
+      }
+      return { type: 'opaque', status: 0 };
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderPlayer('/play/tv/300?s=2&e=1');
+    await screen.findByRole('heading', { name: 'Null Count Show' });
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Previous Episode' })).toBeEnabled();
+    });
+
+    // Trigger Previous Episode -> in-flight getSeasonDetails(300, 1)
+    fireEvent.click(screen.getByRole('button', { name: 'Previous Episode' }));
+    await waitFor(() => {
+      expect(capturedAbortSignal).not.toBeNull();
+    });
+
+    // Switch to Season 3 on the SAME show before Season 1 lookup resolves
+    fireEvent.click(screen.getByRole('button', { name: 'Season 3' }));
+    await waitFor(() => {
+      expect(screen.getByText('S3 : E1')).toBeInTheDocument();
+    });
+    expect(screen.getByTestId('location-probe')).toHaveTextContent('/play/tv/300?s=3&e=1');
+    expect(capturedAbortSignal.aborted).toBe(true);
+
+    // Resolve deferred Season 1 fetch -> must NOT revert S3 : E1 back to Season 1
+    await act(async () => {
+      resolveNullSeason1({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          season_number: 1,
+          episodes: [
+            { episode_number: 1, name: 'Ep 1' },
+            { episode_number: 5, name: 'Ep 5' },
+          ],
+        }),
+      });
+    });
+
+    expect(screen.getByText('S3 : E1')).toBeInTheDocument();
+    expect(screen.getByTestId('location-probe')).toHaveTextContent('/play/tv/300?s=3&e=1');
+  });
+
+  it('BUG-06: parses date-only release_date in local time without shifting 2020-01-01 to 2019', async () => {
+    const MOVIE_JAN1 = {
+      ...MOVIE_550,
+      id: 551,
+      title: 'New Year Movie',
+      release_date: '2020-01-01',
+    };
+    const fetchMock = vi.fn(async (url) => {
+      if (url.includes('/movie/551')) {
+        return { ok: true, status: 200, json: async () => MOVIE_JAN1 };
+      }
+      return { type: 'opaque', status: 0 };
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { container } = renderPlayer('/play/movie/551');
+    expect(await screen.findByRole('heading', { name: 'New Year Movie' })).toBeInTheDocument();
+    expect(container.querySelector('.player-meta-left')).toHaveTextContent('2020');
+    expect(container.querySelector('.player-meta-left')).not.toHaveTextContent('2019');
+    expect(container.querySelector('.synopsis-ep-meta')).toHaveTextContent('2020');
+    expect(container.querySelector('.synopsis-ep-meta')).not.toHaveTextContent('2019');
+  });
+
+  it('BUG-07: Escape closes TrailerModal, ShareModal, and server dropdown without exiting Theater Mode, and restores body overflow', async () => {
+    const fetchMock = vi.fn(async (url) => {
+      if (url.includes('/movie/550')) {
+        return { ok: true, status: 200, json: async () => MOVIE_550 };
+      }
+      return { type: 'opaque', status: 0 };
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { container } = renderPlayer('/play/movie/550');
+    await screen.findByRole('heading', { name: 'Fight Club' });
+
+    // Enter Theater Mode
+    fireEvent.keyDown(window, { key: 't' });
+    expect(container.querySelector('.theater-active')).not.toBeNull();
+
+    // Open server dropdown, press Escape -> closes dropdown only, keeps Theater Mode
+    fireEvent.click(screen.getByRole('button', { name: /Server selector/i }));
+    expect(screen.getByRole('listbox', { name: 'Available stream servers' })).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('listbox', { name: 'Available stream servers' })).not.toBeInTheDocument();
+    expect(container.querySelector('.theater-active')).not.toBeNull();
+
+    // Open TrailerModal, press Escape -> closes modal only, keeps Theater Mode
+    fireEvent.click(screen.getByRole('button', { name: /Trailer/i }));
+    expect(screen.getByRole('dialog')).toHaveTextContent('Fight Club — Official Trailer');
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(container.querySelector('.theater-active')).not.toBeNull();
+
+    // Open ShareModal, press Escape -> closes modal only, keeps Theater Mode
+    fireEvent.click(screen.getByRole('button', { name: /Share/i }));
+    expect(screen.getByRole('dialog')).toHaveTextContent('Share & Play on Mobile');
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(container.querySelector('.theater-active')).not.toBeNull();
+
+    // Verify TrailerModal & ShareModal preserve pre-existing body overflow ('hidden') on close
+    document.body.style.overflow = 'hidden';
+    const onClose = vi.fn();
+    const { rerender } = render(
+      <TrailerModal isOpen={true} onClose={onClose} title="Test" videoKey="abc" />
+    );
+    expect(document.body.style.overflow).toBe('hidden');
+    rerender(<TrailerModal isOpen={false} onClose={onClose} title="Test" videoKey="abc" />);
+    expect(document.body.style.overflow).toBe('hidden');
+
+    const { rerender: rerenderShare } = render(
+      <ShareModal isOpen={true} onClose={onClose} title="Test" currentUrl="https://example.com" />
+    );
+    expect(document.body.style.overflow).toBe('hidden');
+    rerenderShare(
+      <ShareModal isOpen={false} onClose={onClose} title="Test" currentUrl="https://example.com" />
+    );
+    expect(document.body.style.overflow).toBe('hidden');
   });
 });

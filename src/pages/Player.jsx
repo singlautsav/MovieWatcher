@@ -1,6 +1,6 @@
 import { useEffect, useState, useRef, useMemo, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { getDetails, getSeasonDetails } from '../services/tmdb';
 import {
   ArrowLeft,
@@ -52,6 +52,19 @@ const parsePositiveInt = (value) => {
   return Number.isInteger(num) && num >= 1 ? num : null;
 };
 
+const formatLocalDate = (dateStr) => {
+  if (!dateStr || typeof dateStr !== 'string') return '';
+  const match = dateStr.trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!match) return dateStr;
+  const [, y, m, d] = match;
+  const localDate = new Date(Number(y), Number(m) - 1, Number(d));
+  return localDate.toLocaleDateString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
+};
+
 const useIsMobile = () => {
   const [isMobile, setIsMobile] = useState(
     typeof window !== 'undefined' ? window.innerWidth <= 600 : false
@@ -76,6 +89,7 @@ const useIsMobile = () => {
 const Player = () => {
   const { type, id } = useParams();
   const location = useLocation();
+  const navigate = useNavigate();
   const mediaType = type === 'tv' ? 'tv' : 'movie';
   const mediaKey = `${mediaType}:${id}`;
   const [searchParams, setSearchParams] = useSearchParams();
@@ -156,6 +170,10 @@ const Player = () => {
 
   const searchParamsRef = useRef(searchParams);
   searchParamsRef.current = searchParams;
+  const locationRef = useRef(location);
+  locationRef.current = location;
+  const navigateRef = useRef(navigate);
+  navigateRef.current = navigate;
   const locationStateRef = useRef(location.state);
   locationStateRef.current = location.state;
   const startFullscreenRef = useRef(startFullscreenRequested);
@@ -164,6 +182,13 @@ const Player = () => {
   setSearchParamsRef.current = setSearchParams;
   const getWatchedProgressRef = useRef(getWatchedProgress);
   getWatchedProgressRef.current = getWatchedProgress;
+  const seasonRef = useRef(season);
+  seasonRef.current = season;
+  const episodeRef = useRef(episode);
+  episodeRef.current = episode;
+  const activeMediaKeyRef = useRef(mediaKey);
+  activeMediaKeyRef.current = mediaKey;
+  const prevEpisodeAbortRef = useRef(null);
 
   const progress = getWatchedProgress(id);
 
@@ -198,6 +223,12 @@ const Player = () => {
 
   const selectTvPosition = useCallback(
     (nextSeason, nextEpisode) => {
+      if (prevEpisodeAbortRef.current) {
+        prevEpisodeAbortRef.current.abort();
+        prevEpisodeAbortRef.current = null;
+      }
+      seasonRef.current = nextSeason;
+      episodeRef.current = nextEpisode;
       setSeason(nextSeason);
       setEpisode(nextEpisode);
       syncTvQueryParams(nextSeason, nextEpisode);
@@ -290,9 +321,24 @@ const Player = () => {
     };
   }, [serverDropdownOpen, isMobile, trailerModalOpen, shareModalOpen, isImmersive]);
 
+  const clearStartFullscreenState = useCallback(() => {
+    const currentLocation = locationRef.current;
+    if (!currentLocation?.state?.startFullscreen) return;
+    const nextState = { ...currentLocation.state, startFullscreen: false };
+    locationRef.current = { ...currentLocation, state: nextState };
+    locationStateRef.current = nextState;
+    startFullscreenRef.current = false;
+    navigateRef.current(`${currentLocation.pathname}${currentLocation.search}`, {
+      replace: true,
+      state: nextState,
+    });
+  }, []);
+
   const enterFullscreenPlayer = useCallback(() => {
+    isMiniPlayerRef.current = false;
     setIsMiniPlayer(false);
     setTheaterMode(false);
+    setServerDropdownOpen(false);
     setIsImmersive(true);
     setHudVisible(true);
     requestAppFullscreen();
@@ -301,7 +347,15 @@ const Player = () => {
   const exitFullscreenPlayer = useCallback(() => {
     setEpisodeDrawerOpen(false);
     setIsImmersive(false);
+    clearStartFullscreenState();
     exitAppFullscreen();
+  }, [clearStartFullscreenState]);
+
+  const toggleTheaterMode = useCallback(() => {
+    if (isImmersiveRef.current) return;
+    isMiniPlayerRef.current = false;
+    setIsMiniPlayer(false);
+    setTheaterMode((prev) => !prev);
   }, []);
 
   const revealHudTemporarily = useCallback(() => {
@@ -335,6 +389,7 @@ const Player = () => {
       } else if (wasNativeFullscreenRef.current) {
         wasNativeFullscreenRef.current = false;
         setIsImmersive(false);
+        clearStartFullscreenState();
       }
     };
     syncNativeState();
@@ -345,7 +400,34 @@ const Player = () => {
       document.removeEventListener('webkitfullscreenchange', syncNativeState);
       exitAppFullscreen();
     };
-  }, []);
+  }, [clearStartFullscreenState]);
+
+  // Reset overlay, scroll, mini-player, theater, and initial immersive state only when navigating to a different title
+  useEffect(() => {
+    isMiniPlayerRef.current = false;
+    miniDismissedRef.current = false;
+    setIsMiniPlayer(false);
+    setMiniDismissed(false);
+    setTheaterMode(false);
+    setServerDropdownOpen(false);
+    setTrailerModalOpen(false);
+    setShareModalOpen(false);
+    setIsImmersive(startFullscreenRef.current);
+
+    if (typeof window !== 'undefined' && window.scrollY > 0) {
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
+    if (!startFullscreenRef.current && getFullscreenElement()) {
+      exitAppFullscreen();
+    }
+
+    return () => {
+      if (prevEpisodeAbortRef.current) {
+        prevEpisodeAbortRef.current.abort();
+        prevEpisodeAbortRef.current = null;
+      }
+    };
+  }, [mediaKey]);
 
   // Cross-title state isolation, synchronous TV episode resolution & details fetch
   useEffect(() => {
@@ -356,7 +438,6 @@ const Player = () => {
     autoFailoverEpisodeRef.current = '';
     setEpisodeDrawerOpen(false);
     setDrawerSeasonData(null);
-    setIsImmersive(startFullscreenRef.current);
     setDetails(null);
     setDetailsError(false);
     setSeasonData(null);
@@ -384,11 +465,15 @@ const Player = () => {
         initialEpisode = savedEpisode;
       }
 
+      seasonRef.current = initialSeason;
+      episodeRef.current = initialEpisode;
       setSeason(initialSeason);
       setEpisode(initialEpisode);
       setResolvedMediaKey(mediaKey);
       syncTvQueryParamsRef.current(initialSeason, initialEpisode);
     } else {
+      seasonRef.current = 1;
+      episodeRef.current = 1;
       setSeason(1);
       setEpisode(1);
       setResolvedMediaKey(mediaKey);
@@ -416,6 +501,28 @@ const Player = () => {
       controller.abort();
     };
   }, [mediaType, id, mediaKey, detailsRetryCount]);
+
+  // Sync external URL query param changes (e.g. browser Back/Forward) on the same TV series
+  useEffect(() => {
+    if (mediaType !== 'tv' || resolvedMediaKey !== mediaKey) return;
+    const urlS = parsePositiveInt(searchParams.get('s'));
+    const urlE = parsePositiveInt(searchParams.get('e'));
+    let changed = false;
+    if (urlS != null && urlS !== seasonRef.current) {
+      seasonRef.current = urlS;
+      setSeason(urlS);
+      changed = true;
+    }
+    if (urlE != null && urlE !== episodeRef.current) {
+      episodeRef.current = urlE;
+      setEpisode(urlE);
+      changed = true;
+    }
+    if (changed && prevEpisodeAbortRef.current) {
+      prevEpisodeAbortRef.current.abort();
+      prevEpisodeAbortRef.current = null;
+    }
+  }, [mediaType, mediaKey, resolvedMediaKey, searchParams]);
 
   // Fetch TV season details with AbortController & explicit error/retry state
   useEffect(() => {
@@ -458,7 +565,13 @@ const Player = () => {
 
   // Fetch season episodes for the in-fullscreen Episode Drawer without interrupting active playback
   useEffect(() => {
-    if (mediaType !== 'tv' || !episodeDrawerOpen || !details || String(details.id) !== String(id)) {
+    if (
+      mediaType !== 'tv' ||
+      !episodeDrawerOpen ||
+      resolvedMediaKey !== mediaKey ||
+      !details ||
+      String(details.id) !== String(id)
+    ) {
       return undefined;
     }
     if (drawerSeason === season) {
@@ -491,7 +604,7 @@ const Player = () => {
       cancelled = true;
       controller.abort();
     };
-  }, [mediaType, id, details, episodeDrawerOpen, drawerSeason, season, seasonData]);
+  }, [mediaType, id, mediaKey, resolvedMediaKey, details, episodeDrawerOpen, drawerSeason, season, seasonData]);
 
   // Save to Continue Watching history ONLY after details for active (type, id) load & TV pos resolves
   useEffect(() => {
@@ -522,11 +635,12 @@ const Player = () => {
         : null;
 
     let lastTick = Date.now();
-    const flushElapsed = () => {
+    let wasVisible = document.visibilityState === 'visible';
+    const flushElapsed = (force = false) => {
       const now = Date.now();
       const elapsedSec = Math.floor((now - lastTick) / 1000);
       lastTick = now;
-      if (elapsedSec > 0 && document.visibilityState === 'visible') {
+      if (elapsedSec > 0 && (force || wasVisible)) {
         updateWatchProgress(details.id, {
           deltaSeconds: elapsedSec,
           duration: durationSeconds,
@@ -535,11 +649,15 @@ const Player = () => {
       }
     };
 
-    const interval = setInterval(flushElapsed, 15000);
+    const interval = setInterval(() => flushElapsed(false), 15000);
     const handleVisibility = () => {
       if (document.visibilityState === 'hidden') {
-        flushElapsed();
+        if (wasVisible) {
+          flushElapsed(true);
+        }
+        wasVisible = false;
       } else {
+        wasVisible = true;
         lastTick = Date.now();
       }
     };
@@ -653,7 +771,9 @@ const Player = () => {
   );
 
   const iframeSrc = useMemo(() => {
-    if (!details || !currentProvider) return '';
+    if (resolvedMediaKey !== mediaKey || !details || String(details.id) !== String(id) || !currentProvider) {
+      return '';
+    }
     return currentProvider.getUrl(
       mediaType,
       id,
@@ -661,12 +781,14 @@ const Player = () => {
       activeSeasonParam,
       activeEpisodeParam
     );
-  }, [details, currentProvider, mediaType, id, imdbId, activeSeasonParam, activeEpisodeParam]);
+  }, [resolvedMediaKey, mediaKey, details, currentProvider, mediaType, id, imdbId, activeSeasonParam, activeEpisodeParam]);
 
   // Auto-failover triggers at most once per title/episode when active server fails reachability
   // while a higher-tier reachable server exists and user hasn't manually picked a server
   useEffect(() => {
-    if (!details || manualServerPickRef.current) return;
+    if (resolvedMediaKey !== mediaKey || !details || String(details.id) !== String(id) || manualServerPickRef.current) {
+      return;
+    }
     const episodeKey = `${mediaType}-${id}-${activeSeasonParam ?? 'm'}-${activeEpisodeParam ?? 'm'}`;
     if (autoFailoverEpisodeRef.current === episodeKey) return;
 
@@ -679,6 +801,8 @@ const Player = () => {
       }
     }
   }, [
+    resolvedMediaKey,
+    mediaKey,
     details,
     mediaType,
     id,
@@ -760,15 +884,18 @@ const Player = () => {
       }
     }
     if (!nextTarget && seasonIdx !== -1 && seasonIdx < validSeasons.length - 1) {
-      const nextSeasonObj = validSeasons[seasonIdx + 1];
-      const seasonAired = !nextSeasonObj.air_date || !isFutureDate(nextSeasonObj.air_date);
-      if (seasonAired && (nextSeasonObj.episode_count == null || nextSeasonObj.episode_count > 0)) {
-        nextTarget = {
-          season: nextSeasonObj.season_number,
-          episode: 1,
-          epObj: null,
-          isNextSeason: true,
-        };
+      for (let i = seasonIdx + 1; i < validSeasons.length; i++) {
+        const candidate = validSeasons[i];
+        const seasonAired = !candidate.air_date || !isFutureDate(candidate.air_date);
+        if (seasonAired && (candidate.episode_count == null || candidate.episode_count > 0)) {
+          nextTarget = {
+            season: candidate.season_number,
+            episode: 1,
+            epObj: null,
+            isNextSeason: true,
+          };
+          break;
+        }
       }
     }
 
@@ -786,15 +913,21 @@ const Player = () => {
         isPrevSeason: false,
       };
     } else if (seasonIdx > 0) {
-      const prevSeasonObj = validSeasons[seasonIdx - 1];
-      prevTarget = {
-        season: prevSeasonObj.season_number,
-        episode:
-          Number.isInteger(prevSeasonObj.episode_count) && prevSeasonObj.episode_count >= 1
-            ? prevSeasonObj.episode_count
-            : null,
-        isPrevSeason: true,
-      };
+      for (let i = seasonIdx - 1; i >= 0; i--) {
+        const candidate = validSeasons[i];
+        const seasonAired = !candidate.air_date || !isFutureDate(candidate.air_date);
+        if (seasonAired && (candidate.episode_count == null || candidate.episode_count > 0)) {
+          prevTarget = {
+            season: candidate.season_number,
+            episode:
+              Number.isInteger(candidate.episode_count) && candidate.episode_count >= 1
+                ? candidate.episode_count
+                : null,
+            isPrevSeason: true,
+          };
+          break;
+        }
+      }
     }
 
     return { prev: prevTarget, next: nextTarget };
@@ -812,11 +945,37 @@ const Player = () => {
       selectTvPosition(target.season, target.episode);
       return;
     }
-    const prevSeasonData = await getSeasonDetails(id, target.season);
-    const lastEp =
-      prevSeasonData?.episodes?.[prevSeasonData.episodes.length - 1]?.episode_number || 1;
-    selectTvPosition(target.season, lastEp);
-  }, [mediaType, episodeNavigation.prev, id, selectTvPosition]);
+
+    if (prevEpisodeAbortRef.current) {
+      prevEpisodeAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    prevEpisodeAbortRef.current = controller;
+    const targetMediaKey = mediaKey;
+
+    try {
+      const prevSeasonData = await getSeasonDetails(id, target.season, {
+        signal: controller.signal,
+      });
+      if (
+        prevEpisodeAbortRef.current !== controller ||
+        activeMediaKeyRef.current !== targetMediaKey ||
+        controller.signal.aborted ||
+        !prevSeasonData?.episodes?.length
+      ) {
+        return;
+      }
+      const lastEp =
+        prevSeasonData.episodes[prevSeasonData.episodes.length - 1]?.episode_number || 1;
+      selectTvPosition(target.season, lastEp);
+    } catch {
+      // Ignore aborted or failed previous-season lookup
+    } finally {
+      if (prevEpisodeAbortRef.current === controller) {
+        prevEpisodeAbortRef.current = null;
+      }
+    }
+  }, [mediaType, episodeNavigation.prev, id, mediaKey, selectTvPosition]);
 
   // Keyboard shortcuts (f: Fullscreen, e: Episodes Drawer, t: Theater, n: Next Server, [/]: Prev/Next Episode, Escape: exit)
   useEffect(() => {
@@ -826,8 +985,14 @@ const Player = () => {
           setEpisodeDrawerOpen(false);
           return;
         }
-        if (serverDropdownOpen) setServerDropdownOpen(false);
-        if (theaterMode) setTheaterMode(false);
+        if (serverDropdownOpen) {
+          setServerDropdownOpen(false);
+          return;
+        }
+        if (theaterMode) {
+          setTheaterMode(false);
+          return;
+        }
         if (isImmersive) exitFullscreenPlayer();
         return;
       }
@@ -858,7 +1023,7 @@ const Player = () => {
         });
       } else if (lower === 't') {
         e.preventDefault();
-        setTheaterMode((prev) => !prev);
+        toggleTheaterMode();
       } else if (lower === 'n') {
         e.preventDefault();
         handleNextServer();
@@ -882,14 +1047,18 @@ const Player = () => {
     mediaType,
     enterFullscreenPlayer,
     exitFullscreenPlayer,
+    toggleTheaterMode,
     handleNextServer,
     handlePrevEpisode,
     handleNextEpisode,
   ]);
 
   const availability = useMemo(
-    () => (details ? analyzeAvailability(details, mediaType, watchRegion) : null),
-    [details, mediaType, watchRegion]
+    () =>
+      resolvedMediaKey === mediaKey && details && String(details.id) === String(id)
+        ? analyzeAvailability(details, mediaType, watchRegion)
+        : null,
+    [resolvedMediaKey, mediaKey, details, id, mediaType, watchRegion]
   );
 
   // If a title turns out to be unreleased/theatrical-only or details fail, drop out of immersive fullscreen
@@ -930,7 +1099,7 @@ const Player = () => {
     );
   }
 
-  if (!details || String(details.id) !== String(id)) {
+  if (resolvedMediaKey !== mediaKey || !details || String(details.id) !== String(id)) {
     return (
       <div
         className={`player-page ${isImmersive ? 'immersive-loading' : 'page-enter'}`}
@@ -950,10 +1119,9 @@ const Player = () => {
     );
   }
 
-  const releaseYear =
-    details?.release_date || details?.first_air_date
-      ? new Date(details.release_date || details.first_air_date).getFullYear()
-      : null;
+  const rawReleaseDate = details?.release_date || details?.first_air_date;
+  const releaseYear = rawReleaseDate ? String(rawReleaseDate).slice(0, 4) : null;
+  const showMiniPlayer = isMiniPlayer && !isImmersive && !theaterMode;
 
   const runtimeStr = details?.runtime
     ? `${Math.floor(details.runtime / 60)}h ${details.runtime % 60}m`
@@ -1363,7 +1531,7 @@ const Player = () => {
             <button
               type="button"
               className={`player-tool-pill player-tool-theater ${theaterMode ? 'active' : ''}`}
-              onClick={() => setTheaterMode((prev) => !prev)}
+              onClick={toggleTheaterMode}
               title={theaterMode ? 'Exit Theater Mode (Esc / t)' : 'Cinematic Theater Mode (t)'}
             >
               <Tv size={13} />
@@ -1463,14 +1631,14 @@ const Player = () => {
         ref={videoContainerRef}
         onMouseMove={isImmersive ? revealHudTemporarily : undefined}
         onTouchStart={isImmersive ? revealHudTemporarily : undefined}
-        className={`video-container-wrapper ${isMiniPlayer ? 'mini-active' : ''} ${
+        className={`video-container-wrapper ${showMiniPlayer ? 'mini-active' : ''} ${
           theaterMode ? 'theater-player' : ''
         } ${isImmersive ? 'immersive-fullscreen' : ''}`}
       >
-        {isMiniPlayer && <div className="video-container-spacer" />}
+        {showMiniPlayer && <div className="video-container-spacer" />}
 
         <div
-          className={`video-container glass-panel ${isMiniPlayer ? 'sticky-mini-player' : ''}`}
+          className={`video-container glass-panel ${showMiniPlayer ? 'sticky-mini-player' : ''}`}
         >
           {isImmersive && (
             <div
@@ -1679,7 +1847,7 @@ const Player = () => {
             </div>
           )}
 
-          {isMiniPlayer && !isImmersive && (
+          {showMiniPlayer && (
             <div className="mini-player-topbar">
               <span className="mini-player-title" title={details.title || details.name}>
                 {details.title || details.name}{' '}
@@ -1797,26 +1965,12 @@ const Player = () => {
             {mediaType === 'tv' && synopsisTab === 'episode' ? (
               <div className="synopsis-ep-meta">
                 {currentEp?.runtime && <span>{currentEp.runtime}m</span>}
-                {currentEp?.air_date && (
-                  <span>
-                    {new Date(currentEp.air_date).toLocaleDateString(undefined, {
-                      month: 'short',
-                      day: 'numeric',
-                      year: 'numeric',
-                    })}
-                  </span>
-                )}
+                {currentEp?.air_date && <span>{formatLocalDate(currentEp.air_date)}</span>}
               </div>
             ) : (
               details?.release_date && (
                 <div className="synopsis-ep-meta">
-                  <span>
-                    {new Date(details.release_date).toLocaleDateString(undefined, {
-                      month: 'short',
-                      day: 'numeric',
-                      year: 'numeric',
-                    })}
-                  </span>
+                  <span>{formatLocalDate(details.release_date)}</span>
                 </div>
               )
             )}

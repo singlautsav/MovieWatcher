@@ -25,6 +25,7 @@ const Banner = ({
   type,
   refreshToken = 0,
   onStatusChange,
+  onVisibilityChange,
   suppressError = false,
 }) => {
   const [items, setItems] = useState([]);
@@ -35,14 +36,25 @@ const Banner = ({
   const [isPaused, setIsPaused] = useState(false);
   const [trailerModalOpen, setTrailerModalOpen] = useState(false);
   const [trailerKey, setTrailerKey] = useState(null);
+  const [trailerTitle, setTrailerTitle] = useState('');
   const navigate = useNavigate();
   const { toggleWatchlist, isInWatchlist } = useUser();
 
   const touchStartX = useRef(null);
   const touchEndX = useRef(null);
+  const mountedRef = useRef(true);
+  const trailerRequestRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     let isMounted = true;
+    trailerRequestRef.current += 1;
     setLoading(true);
     setError(false);
 
@@ -54,6 +66,7 @@ const Banner = ({
           setError(true);
           setLoading(false);
           onStatusChange?.(false);
+          onVisibilityChange?.(false);
           return;
         }
         const valid = Array.isArray(data.results)
@@ -64,6 +77,7 @@ const Banner = ({
         setError(false);
         setLoading(false);
         onStatusChange?.(true);
+        onVisibilityChange?.(valid.length > 0);
       })
       .catch(() => {
         if (!isMounted) return;
@@ -71,12 +85,13 @@ const Banner = ({
         setError(true);
         setLoading(false);
         onStatusChange?.(false);
+        onVisibilityChange?.(false);
       });
 
     return () => {
       isMounted = false;
     };
-  }, [fetchFunction, refreshToken, localRetry, onStatusChange]);
+  }, [fetchFunction, refreshToken, localRetry, onStatusChange, onVisibilityChange]);
 
   const itemCount = items.length;
 
@@ -95,15 +110,22 @@ const Banner = ({
   };
 
   const handleWatchTrailer = async (movieItem, mType) => {
+    const requestId = ++trailerRequestRef.current;
+    const itemTitle =
+      movieItem.title || movieItem.name || movieItem.original_name || 'Featured Title';
     setIsPaused(true);
     try {
       const videoData = await getVideos(mType, movieItem.id);
+      if (!mountedRef.current || trailerRequestRef.current !== requestId) return;
       const trailer =
         videoData?.results?.find((v) => v.site === 'YouTube' && v.type === 'Trailer') ||
         videoData?.results?.find((v) => v.site === 'YouTube');
+      setTrailerTitle(itemTitle);
       setTrailerKey(trailer?.key || null);
       setTrailerModalOpen(true);
     } catch {
+      if (!mountedRef.current || trailerRequestRef.current !== requestId) return;
+      setTrailerTitle(itemTitle);
       setTrailerKey(null);
       setTrailerModalOpen(true);
     }
@@ -361,9 +383,10 @@ const Banner = ({
         isOpen={trailerModalOpen}
         onClose={() => {
           setTrailerModalOpen(false);
+          setTrailerTitle('');
           setIsPaused(false);
         }}
-        title={currentTitle}
+        title={trailerTitle || currentTitle}
         videoKey={trailerKey}
       />
     </header>
